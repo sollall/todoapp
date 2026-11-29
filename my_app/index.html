@@ -241,6 +241,22 @@ li.blocked>.row input.range{cursor:not-allowed}
 .demo-bar .btn-ghost{font-size:.8rem; padding:2px 10px}
 .demo-bar a{color:var(--muted)}
 .sh-msg{font-size:.82rem; color:var(--next); margin:0; min-height:1.2em}
+/* アカウント（データの書き出し・退会） */
+.ac-plan{font-size:.85rem; margin:0}
+.ac-sec{display:flex; flex-direction:column; gap:6px; border-top:1px solid var(--line); padding-top:10px}
+.ac-sec[hidden],.ac-sec [hidden]{display:none}
+.ac-sec .btn-ghost{align-self:flex-start; font-size:.85rem; padding:4px 10px}
+.ac-del{font-size:.85rem; background:color-mix(in srgb,var(--dep) 8%,var(--surface)); border:1px solid color-mix(in srgb,var(--dep) 40%,transparent); border-radius:8px; padding:10px 12px; display:flex; flex-direction:column; gap:8px}
+.ac-del[hidden]{display:none}
+.ac-del ul{margin:0; padding-left:1.2em}
+.ac-del .btn{background:var(--dep); align-self:flex-start}
+.ac-del .btn:disabled{opacity:.45; cursor:not-allowed}
+/* 規約などへのリンク */
+.foot{margin-top:40px; padding-top:12px; border-top:1px solid var(--line); font-size:.8rem; color:var(--muted); display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px}
+.foot a{color:var(--muted)}
+.foot button{background:none; border:0; padding:0; color:var(--muted); text-decoration:underline; font-size:inherit}
+.foot [hidden]{display:none}
+.foot-note{flex-basis:100%; margin:0}
 
 /* focus path */
 li.path>.row::before{border-top-color:var(--next)}
@@ -430,6 +446,13 @@ li.target>.row::after{
     <div class="g-scroll"><div class="g-grid" id="gGrid"></div></div>
     <p class="g-note" id="gNote"></p>
   </section>
+  <footer class="foot" id="foot">
+    <a href="legal/terms.html">利用規約</a>
+    <a href="legal/privacy.html">プライバシーポリシー</a>
+    <a href="legal/tokushoho.html">特定商取引法に基づく表記</a>
+    <button type="button" id="footExport">この端末のデータを書き出す（JSON）</button>
+    <p class="foot-note" id="footNote" hidden>ログインすると、<a href="legal/terms.html">利用規約</a>と<a href="legal/privacy.html">プライバシーポリシー</a>に同意したものとみなします。</p>
+  </footer>
 </div>
 <div class="modal" id="picker" hidden role="dialog" aria-modal="true" aria-labelledby="pickTitle">
   <div class="sheet">
@@ -466,6 +489,37 @@ li.target>.row::after{
       <p class="sh-msg" id="shMsg" aria-live="polite"></p>
     </div>
     <div class="sheet-foot"><button class="btn" id="shClose" type="button">閉じる</button></div>
+  </div>
+</div>
+<div class="modal" id="account" hidden role="dialog" aria-modal="true" aria-labelledby="acTitle">
+  <div class="sheet">
+    <h2 id="acTitle">アカウント</h2>
+    <p class="hint" id="acWho"></p>
+    <div class="sh-body">
+      <p class="ac-plan" id="acPlan"></p>
+      <div class="ac-sec">
+        <h3 class="sh-h">データの書き出し</h3>
+        <p class="hint">参加しているすべてのツリー（タスク・進捗の記録・メンバー）とアカウントの情報を、JSON ファイルとして保存します。</p>
+        <button class="btn-ghost" id="acExport" type="button">データを書き出す（JSON）</button>
+      </div>
+      <div class="ac-sec">
+        <h3 class="sh-h">ログアウト</h3>
+        <button class="btn-ghost" id="acLogout" type="button">ログアウト</button>
+      </div>
+      <div class="ac-sec">
+        <h3 class="sh-h">退会（アカウントの削除）</h3>
+        <button class="btn-ghost sh-danger" id="acDelStart" type="button">退会する…</button>
+        <div class="ac-del" id="acDel" hidden>
+          <p><strong>退会すると次のようになり、元に戻せません。</strong>先にデータを書き出しておくことをおすすめします。</p>
+          <ul id="acDelList"></ul>
+          <label class="sh-field">確認のため「退会する」と入力してください<input type="text" id="acDelConfirm" autocomplete="off"></label>
+          <button class="btn" id="acDelGo" type="button" disabled>アカウントを削除する</button>
+        </div>
+      </div>
+      <p class="hint"><a href="legal/terms.html" target="_blank" rel="noopener">利用規約</a> ・ <a href="legal/privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a> ・ <a href="legal/tokushoho.html" target="_blank" rel="noopener">特定商取引法に基づく表記</a></p>
+      <p class="sh-msg" id="acMsg" aria-live="polite"></p>
+    </div>
+    <div class="sheet-foot"><button class="btn" id="acClose" type="button">閉じる</button></div>
   </div>
 </div>
 <div class="toast" id="toast" hidden><span id="toastMsg"></span><button id="undo">元に戻す</button></div>
@@ -682,6 +736,24 @@ li.target>.row::after{
   document.addEventListener('focusout', () => setTimeout(() => { if(remoteJson && !editing()) applyRemote(remoteJson); }, 0));
   const FB = window.FIREBASE_CONFIG || {};
   const useFirebase = DEMO || (!(window.claude && window.claude.use) && /^https?:$/.test(location.protocol) && !!(FB.apiKey && FB.projectId));
+  // データの書き出し（JSON ファイルとして保存する）
+  function download(name, obj){
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], {type: 'application/json'}));
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  const exportName = () => {
+    const d = new Date(), z = n => String(n).padStart(2, '0');
+    return 'arbo-export-' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + '.json';
+  };
+  const exportHead = source => ({app: 'Arbo', format: 'arbo-export', version: 1, exportedAt: new Date().toISOString(), source});
+  // ログインしていないとき: この端末のデータだけを書き出す（ログイン中はアカウント画面から、クラウドのツリーをまとめて書き出す）
+  $('#footExport').addEventListener('click', () => download(exportName(), {...exportHead('local'), trees: [{name: 'この端末のデータ', data: clone(state)}]}));
+  // Claude の Artifact として開いたときは規約などのページがないので、リンクを出さない
+  if(window.claude && window.claude.use) $('#foot').querySelectorAll('a').forEach(a => { a.hidden = true; });
+  try{ if(sessionStorage.getItem('arbo-deleted')){ sessionStorage.removeItem('arbo-deleted'); setTimeout(() => setStatus('退会しました。ご利用ありがとうございました'), 0); } }catch(e){}
   if(useFirebase) initFirebase();
   else (async () => {
     try{
@@ -724,7 +796,7 @@ li.target>.row::after{
     const authBtn = $('#authBtn'), shareBtn = $('#shareBtn');
     let fa, ff, auth, fdb, demo = null, unsub = null, user = null, treeId = null, meta = null, personalId = null;
     // 有料版: plans/{uid} の until（期限）が今より先なら有効。plans はサーバー（管理者・決済の仕組み）だけが書き込める
-    let myPro = false, unsubPlan = null;
+    let myPro = false, myUntil = null, unsubPlan = null;
     const planCache = new Map();   // uid → 有料版か（共有画面のメンバー一覧に出す）
     const proOf = d => !!(d && d.until && typeof d.until.toMillis === 'function' && d.until.toMillis() > Date.now());
     const UPGRADE = DEMO ? '' : (FB.upgradeUrl || '');
@@ -806,11 +878,7 @@ li.target>.row::after{
     const notice = t => { noticeUntil = Date.now() + 6000; setStatus(t); setTimeout(() => { if(Date.now() >= noticeUntil && dbRef && !saveTimer && !saving) setStatus(SHARED); }, 6100); };
 
     authBtn.addEventListener('click', async () => {
-      if(user){
-        if(saveTimer){ clearTimeout(saveTimer); saveTimer = null; await flush(); }
-        await fa.signOut(auth).catch(() => {});
-        return;
-      }
+      if(user){ openAccount(); return; }
       const provider = new fa.GoogleAuthProvider();
       try{ await fa.signInWithPopup(auth, provider); }
       catch(e){
@@ -941,18 +1009,21 @@ li.target>.row::after{
       user = u;
       if(saveTimer){ clearTimeout(saveTimer); saveTimer = null; }
       detach(); personalId = null;
-      closeShare();
-      authBtn.textContent = u ? 'ログアウト' : 'ログイン';
-      authBtn.title = u ? ((u.displayName || u.email || '') + ' でログイン中') : 'Google でログインするとクラウドに保存され、ほかの端末やチームのメンバーと同じデータを使えます';
+      closeShare(); closeAccount();
+      authBtn.textContent = u ? 'アカウント' : 'ログイン';
+      authBtn.title = u ? ((u.displayName || u.email || '') + ' でログイン中（データの書き出し・ログアウト・退会）') : 'Google でログインするとクラウドに保存され、ほかの端末やチームのメンバーと同じデータを使えます（利用規約とプライバシーポリシーに同意したものとみなします）';
+      $('#footExport').hidden = !!u; $('#footNote').hidden = !!u;
       shareBtn.hidden = !u;
       demoUI();
       if(unsubPlan){ unsubPlan(); unsubPlan = null; }
-      myPro = false;
+      myPro = false; myUntil = null;
       let planReady = null;
       const planLoaded = new Promise(res => { planReady = res; setTimeout(res, 3000); });
       if(u) unsubPlan = ff.onSnapshot(ff.doc(fdb, 'plans', u.uid), x => {
         myPro = proOf(x.exists() ? x.data() : null);
+        myUntil = myPro ? x.data().until.toMillis() : null;
         planReady(); demoUI();
+        if(!$('#account').hidden) renderAccount();
         planCache.set(u.uid, myPro);
         applyLock();
         if(!$('#share').hidden) renderShare();
@@ -1120,6 +1191,128 @@ li.target>.row::after{
       try{ detach(); await ff.deleteDoc(ff.doc(fdb, 'trees', id)); await goPersonal(); renderShare(); loadTreeList(); }
       catch(err){ shMsg('削除できませんでした'); await openTree(id); }
     });
+
+    /* ----- アカウント（データの書き出し・ログアウト・退会） ----- */
+    let accountReturn = null, deleting = false;
+    const acMsg = t => { $('#acMsg').textContent = t || ''; };
+    const fmtDate = ms => new Date(ms).toLocaleDateString('ja-JP', {year: 'numeric', month: 'long', day: 'numeric'});
+    function openAccount(){
+      accountReturn = document.activeElement;
+      $('#account').hidden = false; acMsg(''); resetDelete(); renderAccount();
+      $('#acClose').focus();
+    }
+    function closeAccount(){
+      if($('#account').hidden || deleting) return;
+      $('#account').hidden = true; acMsg(''); resetDelete();
+      if(accountReturn && document.contains(accountReturn)) accountReturn.focus();
+    }
+    function renderAccount(){
+      if(!user) return;
+      $('#acWho').textContent = (user.email || '') + ' でログイン中';
+      $('#acPlan').textContent = myPro ? '有料版（' + fmtDate(myUntil) + ' まで）' : '無料版';
+    }
+    function resetDelete(){
+      $('#acDel').hidden = true; $('#acDelStart').hidden = false;
+      $('#acDelConfirm').value = ''; $('#acDelGo').disabled = true;
+    }
+    // 自分が参加しているツリー（自分がオーナーのツリーと、ほかの人のツリー）
+    async function myTrees(){
+      const q = ff.query(ff.collection(fdb, 'trees'), ff.where('members', 'array-contains', myEmail()));
+      return (await ff.getDocs(q)).docs.map(x => ({id: x.id, ...x.data()}));
+    }
+    // 書き出す内容: アカウントの情報と、参加しているすべてのツリー（中身は画面のデータと同じ形）
+    async function exportAll(){
+      if(saveTimer){ clearTimeout(saveTimer); saveTimer = null; await flush(); }
+      const iso = v => typeof v === 'number' ? new Date(v).toISOString() : null;
+      const trees = (await myTrees()).map(t => {
+        let data = null; try{ data = JSON.parse(t.json); }catch(e){}
+        return {id: t.id, name: treeName(t), personal: t.id === personalId, owner: t.owner === user.uid, ownerEmail: t.ownerEmail,
+          members: t.members, names: t.names || {}, updatedAt: iso(t.updatedAt), data};
+      });
+      return {...exportHead('cloud'),
+        account: {uid: user.uid, email: user.email, displayName: user.displayName || null,
+          plan: {pro: myPro, until: myUntil ? new Date(myUntil).toISOString() : null}},
+        trees};
+    }
+    $('#acExport').addEventListener('click', async () => {
+      const b = $('#acExport'); b.disabled = true; acMsg('書き出しています…');
+      try{ const name = exportName(); download(name, await exportAll()); acMsg(name + ' を保存しました'); }
+      catch(e){ console.warn('Arbo: 書き出しに失敗', e); acMsg('書き出せませんでした（オフラインのときはつながってからお試しください）'); }
+      b.disabled = false;
+    });
+    $('#acLogout').addEventListener('click', async () => {
+      if(saveTimer){ clearTimeout(saveTimer); saveTimer = null; await flush(); }
+      closeAccount();
+      await fa.signOut(auth).catch(() => {});
+    });
+    $('#acDelStart').addEventListener('click', async () => {
+      acMsg('');
+      let trees; try{ trees = await myTrees(); }catch(e){ acMsg('ツリーの一覧を読み込めませんでした（オフラインのときはつながってからお試しください）'); return; }
+      const mine = trees.filter(t => t.owner === user.uid), others = trees.filter(t => t.owner !== user.uid);
+      const sharedMine = mine.filter(t => t.members.length > 1);
+      const q = t => '「' + treeName(t) + '」';
+      const items = [];
+      items.push('自分がオーナーのツリー ' + mine.length + ' 件' + (mine.length ? '（' + mine.map(q).join('') + '）' : '') + 'を削除します。'
+        + (sharedMine.length ? 'このうち共有中の ' + sharedMine.map(q).join('') + ' は、ほかのメンバーも開けなくなります。' : ''));
+      if(others.length) items.push('ほかの人のツリー ' + others.length + ' 件' + '（' + others.map(q).join('') + '）から抜け、あなたのメールアドレスと表示名を外します。あなたが書いたタスクや記録は、そのツリーに残ります。');
+      if(myPro) items.push('有料版の残りの期間（' + fmtDate(myUntil) + ' まで）は使えなくなり、返金はされません。');
+      items.push('Arbo のログイン情報と設定、この端末に保存したデータを削除します（Google アカウント自体は消えません）。');
+      const ul = $('#acDelList'); ul.textContent = '';
+      items.forEach(t => ul.appendChild(el('li', null, {text: t})));
+      $('#acDelStart').hidden = true; $('#acDel').hidden = false; $('#acDelConfirm').focus();
+    });
+    $('#acDelConfirm').addEventListener('input', e => { $('#acDelGo').disabled = e.target.value.trim() !== '退会する'; });
+    $('#acDelGo').addEventListener('click', async () => {
+      const u = user; if(!u || deleting) return;
+      // 退会には直前のログインが必要なので、先に本人確認する（ここで失敗しても何も消えない）
+      acMsg('本人確認のため、もう一度 Google でログインしてください…');
+      try{ await fa.reauthenticateWithPopup(u, new fa.GoogleAuthProvider()); }
+      catch(e){
+        const c = e && e.code;
+        acMsg(c === 'auth/popup-closed-by-user' || c === 'auth/cancelled-popup-request' ? '本人確認を取り消したので、退会を中止しました'
+          : c === 'auth/user-mismatch' ? '別の Google アカウントが選ばれたので、退会を中止しました（' + (u.email || '') + ' を選んでください）'
+          : '本人確認ができませんでした（' + (c || (e && e.message) || '') + '）。退会は中止しました');
+        return;
+      }
+      if(user !== u) return;
+      deleting = true; $('#acDelGo').disabled = true; acMsg('削除しています…');
+      const email = myEmail(), failed = [];
+      if(saveTimer){ clearTimeout(saveTimer); saveTimer = null; }
+      detach();
+      if(unsubPlan){ unsubPlan(); unsubPlan = null; }
+      try{
+        for(const t of await myTrees()){
+          const r = ff.doc(fdb, 'trees', t.id);
+          try{
+            if(t.owner === u.uid) await ff.deleteDoc(r);
+            // ほかの人のツリー: 抜けて、自分の表示名と UID も消す
+            else await ff.updateDoc(r, new ff.FieldPath('members'), ff.arrayRemove(email),
+              new ff.FieldPath('names', email), ff.deleteField(), new ff.FieldPath('uids', email), ff.deleteField());
+          }catch(e){ console.warn('Arbo: ツリーを削除できませんでした', t.id, e); failed.push(t); }
+        }
+        if(failed.length) throw new Error('trees');
+        await ff.deleteDoc(ff.doc(fdb, 'users', u.uid, 'trees', 'main'));
+        await ff.deleteDoc(ff.doc(fdb, 'users', u.uid));
+        await ff.deleteDoc(ff.doc(fdb, 'plans', u.uid));
+        await fa.deleteUser(u);
+      }catch(e){
+        console.warn('Arbo: 退会に失敗', e);
+        deleting = false;
+        acMsg(failed.length ? '一部のツリー（' + failed.map(t => '「' + treeName(t) + '」').join('') + '）を処理できなかったため、退会を中止しました。アカウントは残っています。ページを読み込み直してから、もう一度お試しください'
+          : '途中で失敗したため、退会を完了できませんでした（' + ((e && (e.code || e.message)) || '') + '）。ページを読み込み直してから、もう一度お試しください');
+        return;
+      }
+      // この端末に残っているデータ（ツリーの写し・Firestore のキャッシュ）も消して、最初の状態で開き直す
+      try{
+        localStorage.removeItem(KEY); localStorage.removeItem('arbo-tree:' + u.uid);
+        sessionStorage.setItem('arbo-deleted', '1');
+      }catch(e){}
+      try{ if(ff.terminate){ await ff.terminate(fdb); await ff.clearIndexedDbPersistence(fdb); } }catch(e){}
+      location.reload();
+    });
+    $('#account').addEventListener('click', e => { if(e.target.id === 'account') closeAccount(); });
+    $('#acClose').addEventListener('click', closeAccount);
+    document.addEventListener('keydown', e => { if(e.key === 'Escape' && !$('#account').hidden){ closeAccount(); e.preventDefault(); } });
   }
 
 

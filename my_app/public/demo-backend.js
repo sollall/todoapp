@@ -47,6 +47,12 @@ export const fa = {
   },
   async signInWithRedirect(){ return fa.signInWithPopup(); },
   async signOut(){ setUser(null); },
+  // 退会: 本人確認（テストモードでは確認のダイアログだけ）とアカウントの削除
+  async reauthenticateWithPopup(u){
+    if(!confirm('テストモード: ' + u.email + ' として本人確認します（本物では Google のログイン画面が出ます）')) throw Object.assign(new Error('cancelled'), {code: 'auth/popup-closed-by-user'});
+    return {user: u};
+  },
+  async deleteUser(u){ if(auth.currentUser && auth.currentUser.uid === u.uid) setUser(null); },
 };
 export const fapp = {initializeApp: () => ({})};
 
@@ -68,7 +74,8 @@ function canWrite(db, path, before, after){
   const u = me(); if(!u) return false;
   const seg = path.split('/');
   if(seg[0] === 'users') return seg[1] === u.uid;
-  if(seg[0] !== 'trees') return false;                       // plans はサーバーだけ
+  if(seg[0] === 'plans') return !after && seg[1] === u.uid;  // plans はサーバーだけ（本人が退会するときの削除は可）
+  if(seg[0] !== 'trees') return false;
   if(!before){                                               // create
     return !!after && after.owner === u.uid && after.ownerEmail === u.email
       && Array.isArray(after.members) && after.members.length === 1 && after.members[0] === u.email;
@@ -87,7 +94,7 @@ function canWrite(db, path, before, after){
     || (owner && after.members.includes(before.ownerEmail))
     || (!owner && sameSet(uniq(after.members), uniq(before.members).filter(x => x !== u.email)));
   const namesOk = !changed('names') || owner || ownKeyOnly('names');
-  const uidsOk = !changed('uids') || (ownKeyOnly('uids') && (after.uids || {})[u.email] === u.uid);
+  const uidsOk = !changed('uids') || (ownKeyOnly('uids') && (!(u.email in (after.uids || {})) || after.uids[u.email] === u.uid));
   const contentOk = !(changed('json') || changed('updatedAt') || changed('name'))
     || before.members.length <= 1 || isPro(db, u.uid);
   return membersOk && namesOk && uidsOk && contentOk;
@@ -128,6 +135,7 @@ export const ff = {
   persistentLocalCache: () => ({}), persistentMultipleTabManager: () => ({}),
   arrayUnion: (...items) => ({__op: 'union', items}),
   arrayRemove: (...items) => ({__op: 'remove', items}),
+  deleteField: () => ({__op: 'delete'}),
   collection: (db, name) => ({cpath: name}),
   doc: (a, ...segs) => { const path = a && a.cpath ? a.cpath + '/' + rid() : segs.join('/'); return {path, id: path.split('/').pop()}; },
   where: (field, op, value) => ({field, op, value}),
@@ -159,7 +167,7 @@ export const ff = {
         let o = before;
         fp.segs.slice(0, -1).forEach(s => { if(!o[s] || typeof o[s] !== 'object') o[s] = {}; o = o[s]; });
         const k = fp.segs[fp.segs.length - 1];
-        o[k] = applyValue(o[k], v);
+        if(v && v.__op === 'delete') delete o[k]; else o[k] = applyValue(o[k], v);
       });
       return before;
     });
