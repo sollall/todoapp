@@ -10,20 +10,28 @@ service cloud.firestore {
       return request.auth.token.email.lower();
     }
     // 有料版: plans/{uid}.until（期限の日時）が今より先なら有効
+    function planPath(uid) { return /databases/$(database)/documents/plans/$(uid); }
     function isPro(uid) {
-      let path = /databases/$(database)/documents/plans/$(uid);
-      return exists(path) && get(path).data.until is timestamp && get(path).data.until > request.time;
+      return exists(planPath(uid)) && get(planPath(uid)).data.until is timestamp && get(planPath(uid)).data.until > request.time;
+    }
+    // plans/{uid}.until（なければ null）
+    function planUntil(uid) {
+      return exists(planPath(uid)) ? get(planPath(uid)).data.get('until', null) : null;
     }
 
     // ツリー（1ツリー = 1ドキュメント）。members に入っているメールアドレスの人だけが読み書きできる
     //   owner / ownerEmail … 作った人（変更不可）
     //   members           … 共有メンバーのメールアドレス（小文字）。担当者の候補にもなる
     //   names / uids      … メンバーの表示名と UID（各自が自分の分だけ書ける。UID は本人のものだけ）
+    //   proUntil          … メンバーの有料版の期限（共有画面に「有料版・編集できます」を出すため）。
+    //                       各自が自分の分だけ、しかも plans/{自分の uid}.until と同じ値（なければ null）しか書けない。
+    //                       plans はほかの人から読めないので、ここに写したものを見せる
     // 有料版の制限:
     //   - 招待（メンバーの追加）はだれでもできる
     //   - 共有中（メンバー2人以上）のツリーの中身（json・name）を変えられるのは、有料版が有効なユーザーだけ。
     //     無料版の人は閲覧のみ（抜ける・自分の名前の変更・オーナーによるメンバーの追加や解除はできる）
-    //   - 自分1人のツリーは無料版でも編集できる
+    //   - 自分1人のツリーは無料版でも編集できる（書き込みの前も後もメンバーが自分だけのとき。
+    //     メンバーを外す・戻すのと中身の変更を1回の書き込みにまとめて、すり抜けることはできない）
     match /trees/{treeId} {
       function before() { return resource.data; }
       function after() { return request.resource.data; }
@@ -39,6 +47,12 @@ service cloud.firestore {
         return !changed().hasAny(['uids'])
           || (ownKeyOnly('uids') && after().uids[me()] == request.auth.uid);
       }
+      function proUntilOk() {
+        return !changed().hasAny(['proUntil'])
+          || (ownKeyOnly('proUntil')
+            && (!(me() in after().get('proUntil', {}))
+              || after().proUntil[me()] == planUntil(request.auth.uid)));
+      }
       function membersOk() {
         return after().members == before().members
           // オーナー: 自由に増やしたり外したりできる（自分は外せない）
@@ -48,7 +62,7 @@ service cloud.firestore {
       }
       function contentOk() {
         return !changed().hasAny(['json', 'updatedAt', 'name'])
-          || before().members.size() <= 1
+          || (before().members.size() <= 1 && after().members.size() <= 1)
           || isPro(request.auth.uid);
       }
 
@@ -67,14 +81,16 @@ service cloud.firestore {
         && membersOk()
         && namesOk()
         && uidsOk()
+        && proUntilOk()
         && contentOk();
       allow delete: if signedIn() && isOwner();
     }
 
-    // 有料版の状態。書き込みはサーバー（管理者・決済の仕組み）だけ。読むのはログインしている人なら可
-    // （共有画面のメンバー一覧に、各メンバーが有料版＝編集できるかを出すため）
+    // 有料版の状態。書き込みはサーバー（管理者・決済の仕組み）だけ。読めるのは本人だけ（一覧の取得は不可）
+    // （ほかのメンバーが有料版かどうかは、ツリーの proUntil に本人が写したものを見る）
     match /plans/{uid} {
-      allow read: if request.auth != null;
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list: if false;
       allow write: if false;
     }
 

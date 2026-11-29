@@ -13,7 +13,7 @@ const saveDb = db => { localStorage.setItem(DB_KEY, JSON.stringify(db)); setTime
 const revive = v => {
   if(Array.isArray(v)) return v.map(revive);
   if(v && typeof v === 'object'){
-    if(typeof v.__ts === 'number'){ const t = v.__ts; return {toMillis: () => t, toDate: () => new Date(t)}; }
+    if(typeof v.__ts === 'number'){ const t = v.__ts; return {__ts: t, toMillis: () => t, toDate: () => new Date(t)}; }   // __ts は書き戻したときに日時のまま残すため
     const o = {}; for(const k in v) o[k] = revive(v[k]); return o;
   }
   return v;
@@ -60,7 +60,7 @@ function canRead(db, path){
   const u = me(); if(!u) return false;
   const seg = path.split('/');
   if(seg[0] === 'trees'){ const d = db[path]; return !d || (d.members || []).includes(u.email); }
-  if(seg[0] === 'plans') return true;
+  if(seg[0] === 'plans') return seg[1] === u.uid;
   if(seg[0] === 'users') return seg[1] === u.uid;
   return false;
 }
@@ -88,9 +88,12 @@ function canWrite(db, path, before, after){
     || (!owner && sameSet(uniq(after.members), uniq(before.members).filter(x => x !== u.email)));
   const namesOk = !changed('names') || owner || ownKeyOnly('names');
   const uidsOk = !changed('uids') || (ownKeyOnly('uids') && (after.uids || {})[u.email] === u.uid);
+  const planUntil = (db['plans/' + u.uid] || {}).until || null;
+  const proUntilOk = !changed('proUntil') || (ownKeyOnly('proUntil')
+    && (!(u.email in (after.proUntil || {})) || JSON.stringify(after.proUntil[u.email]) === JSON.stringify(planUntil)));
   const contentOk = !(changed('json') || changed('updatedAt') || changed('name'))
-    || before.members.length <= 1 || isPro(db, u.uid);
-  return membersOk && namesOk && uidsOk && contentOk;
+    || (before.members.length <= 1 && after.members.length <= 1) || isPro(db, u.uid);
+  return membersOk && namesOk && uidsOk && proUntilOk && contentOk;
 }
 
 /* ---------- Firestore ---------- */

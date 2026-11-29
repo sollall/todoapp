@@ -724,9 +724,20 @@ li.target>.row::after{
     const authBtn = $('#authBtn'), shareBtn = $('#shareBtn');
     let fa, ff, auth, fdb, demo = null, unsub = null, user = null, treeId = null, meta = null, personalId = null;
     // 有料版: plans/{uid} の until（期限）が今より先なら有効。plans はサーバー（管理者・決済の仕組み）だけが書き込める
-    let myPro = false, unsubPlan = null;
-    const planCache = new Map();   // uid → 有料版か（共有画面のメンバー一覧に出す）
-    const proOf = d => !!(d && d.until && typeof d.until.toMillis === 'function' && d.until.toMillis() > Date.now());
+    // plans はほかの人からは読めないので、自分の期限（until）を開いているツリーの proUntil に写し、メンバー一覧ではそれを見る
+    let myPro = false, myUntil = null, planKnown = false, unsubPlan = null, proSent = '';
+    const isTs = t => !!(t && typeof t.toMillis === 'function');
+    const proOf = d => !!(d && isTs(d.until) && d.until.toMillis() > Date.now());
+    const sameTs = (a, b) => (a == null && b == null) || (isTs(a) && isTs(b) && (a.isEqual ? a.isEqual(b) : a.toMillis() === b.toMillis()));
+    function syncPro(){
+      if(!user || !treeId || !meta || !planKnown) return;
+      const pu = meta.proUntil || {};
+      if(myEmail() in pu && sameTs(pu[myEmail()], myUntil)) return;
+      const key = treeId + '|' + (myUntil ? myUntil.toMillis() : '');   // 断られたときに何度も送り直さない
+      if(key === proSent) return;
+      proSent = key;
+      ff.updateDoc(ff.doc(fdb, 'trees', treeId), new ff.FieldPath('proUntil', myEmail()), myUntil).catch(() => {});
+    }
     const UPGRADE = DEMO ? '' : (FB.upgradeUrl || '');
     const RO_PRO = '閲覧のみ（共有中のツリーの編集は有料版の機能です）';
     const RO_OFF = '閲覧のみ（オフラインのため。つながると編集できます）';
@@ -896,11 +907,12 @@ li.target>.row::after{
         lastJson = null; applyRemote(d.json);
       } else { syncMembers(); render(); }
       applyLock();
-      // 自分の表示名（担当者の名前に使う）と UID（メンバー一覧で有料版かを出すのに使う）を共有メンバーに見せる
+      // 自分の表示名（担当者の名前に使う）と UID、有料版の期限（syncPro。メンバー一覧で有料版かを出すのに使う）を共有メンバーに見せる
       const nm = (u.displayName || '').trim().slice(0, 40), mine = [];
       if(nm && (d.names || {})[myEmail()] !== nm) mine.push(new ff.FieldPath('names', myEmail()), nm);
       if((d.uids || {})[myEmail()] !== u.uid) mine.push(new ff.FieldPath('uids', myEmail()), u.uid);
       if(mine.length) ff.updateDoc(r, ...mine).catch(() => {});
+      syncPro();
       undoSnap = null; $('#toast').hidden = true;
       closePanel();
       updateLabel(); setStatus(readOnly ? RO : SHARED);
@@ -912,7 +924,7 @@ li.target>.row::after{
         const before = JSON.stringify([meta.members, meta.names]);
         meta = x.data(); updateLabel(); if(!saveTimer && !saving && !readOnly && Date.now() >= noticeUntil) setStatus(SHARED);
         setFromCache(!!x.metadata.fromCache);
-        applyLock();
+        applyLock(); syncPro();
         if(!$('#share').hidden) renderShare();
         const json = typeof meta.json === 'string' ? meta.json : null;
         if(!x.metadata.hasPendingWrites && json && json !== lastJson) applyRemote(json);
@@ -947,14 +959,15 @@ li.target>.row::after{
       shareBtn.hidden = !u;
       demoUI();
       if(unsubPlan){ unsubPlan(); unsubPlan = null; }
-      myPro = false;
+      myPro = false; myUntil = null; planKnown = false;
       let planReady = null;
       const planLoaded = new Promise(res => { planReady = res; setTimeout(res, 3000); });
       if(u) unsubPlan = ff.onSnapshot(ff.doc(fdb, 'plans', u.uid), x => {
-        myPro = proOf(x.exists() ? x.data() : null);
+        const pd = x.exists() ? x.data() : null;
+        myPro = proOf(pd); myUntil = pd && isTs(pd.until) ? pd.until : null;
+        planKnown = true;
         planReady(); demoUI();
-        planCache.set(u.uid, myPro);
-        applyLock();
+        applyLock(); syncPro();
         if(!$('#share').hidden) renderShare();
       }, () => {});
       if(!u){ setStatus(hashTree() ? 'ログインすると共有されたツリーを開けます' : 'この端末に保存'); return; }
@@ -1028,17 +1041,13 @@ li.target>.row::after{
         li.appendChild(el('span', null, {text: m}));
         if(m === meta.ownerEmail) li.appendChild(el('span', 'sh-tag', {text: 'オーナー'}));
         else if(m === myEmail()) li.appendChild(el('span', 'sh-tag', {text: '自分'}));
-        // 有料版かどうか（一度もこのツリーを開いていない人は分からない）
-        const muid = (meta.uids || {})[m];
-        const pro = m === myEmail() ? myPro : muid ? planCache.get(muid) : undefined;
-        const tag = muid || m === myEmail()
-          ? (pro === undefined ? '' : pro ? '有料版・編集できます' : '無料版・閲覧のみ')
-          : 'まだ開いていません';
+        // 有料版かどうか（本人がこのツリーを開いたときに proUntil に写した期限で見る。まだ開いていない人は分からない）
+        const pu = meta.proUntil || {};
+        const known = m === myEmail() || m in pu;
+        const pro = m === myEmail() ? myPro : proOf({until: pu[m]});
+        const tag = known ? (pro ? '有料版・編集できます' : '無料版・閲覧のみ')
+          : (meta.uids || {})[m] ? '' : 'まだ開いていません';
         if(tag) li.appendChild(el('span', 'sh-tag' + (pro ? ' pro' : ''), {text: tag}));
-        if(muid && m !== myEmail() && !planCache.has(muid)){
-          planCache.set(muid, undefined);
-          ff.getDoc(ff.doc(fdb, 'plans', muid)).then(x => { planCache.set(muid, proOf(x.exists() ? x.data() : null)); if(!$('#share').hidden) renderShare(); }).catch(() => planCache.delete(muid));
-        }
         if(owner && m !== meta.ownerEmail){
           const b = el('button', 'sh-x', {type: 'button', 'data-email': m, 'aria-label': m + ' を共有から外す', title: '共有から外す', text: '×'});
           li.appendChild(b);
