@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Arbo は引っ越しました</title>
+<link rel="canonical" href="__MOVED_TO__/">
+<style>
+  :root{color-scheme:light dark; --bg:#ECEFEA; --fg:#1F2B2E; --sub:#5b6b6e; --accent:#2f6f5e}
+  @media (prefers-color-scheme:dark){:root{--bg:#1F2B2E; --fg:#ECEFEA; --sub:#a9b6b8; --accent:#7cc4ad}}
+  body{margin:0; background:var(--bg); color:var(--fg); font:16px/1.7 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+  main{max-width:34rem; margin:12vh auto; padding:0 16px}
+  h1{font-size:1.4rem; margin:0 0 .5rem}
+  p{margin:.5rem 0; color:var(--sub)}
+  a.btn{display:inline-block; margin-top:1rem; padding:.6rem 1.1rem; border-radius:8px; background:var(--accent); color:var(--bg); text-decoration:none; font-weight:600}
+</style>
+</head>
+<body>
+<main>
+  <h1>Arbo は新しいアドレスに引っ越しました</h1>
+  <p id="msg">新しいアドレスへ移動しています…</p>
+  <a class="btn" id="go" href="__MOVED_TO__/">新しいアドレスで開く</a>
+  <p>ログインして使っていた方のデータはクラウドにあるので、新しいアドレスでもう一度ログインすれば同じように使えます。ホーム画面やストアから入れたアプリは、新しいアドレスで入れ直してください。</p>
+</main>
+<script>
+(async function(){
+  var TO = '__MOVED_TO__/';
+  var KEY = 'goal-tree-v1';            // アプリがこの端末に保存しているツリー（index.html の KEY と同じ）
+  var LIMIT = 1500000;                 // URL に載せる上限（ブラウザの URL の長さの制限より十分小さく）
+  // 以前のアプリの Service Worker とキャッシュを片付ける（古いアプリが表示され続けないように）
+  try{
+    if(navigator.serviceWorker){ var regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(function(r){ return r.unregister(); })); }
+    if(window.caches){ var keys = await caches.keys(); await Promise.all(keys.map(function(k){ return caches.delete(k); })); }
+  }catch(e){}
+  var search = location.search.replace(/^\?/, '');
+  var hash = location.hash;
+  var data = null;
+  try{ data = localStorage.getItem(KEY); }catch(e){}
+  // 共有リンク（#tree=…）はそのまま渡す。それ以外で、この端末にデータがあれば #import= に載せて持っていく
+  // （# より後ろはサーバーに送られないので、データは引っ越し先のブラウザにだけ届く）
+  if(data && !/^#tree=/.test(hash)){
+    var bytes = new TextEncoder().encode(data), bin = '';
+    for(var i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    var enc = btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    if(enc.length > LIMIT){
+      // 大きすぎて URL で渡せないときは、ファイルに保存してもらう
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([data], {type: 'application/json'}));
+      a.download = 'arbo-backup.json'; a.textContent = 'この端末のデータをファイルに保存する';
+      a.className = 'btn';
+      document.getElementById('msg').textContent = 'この端末のデータが大きいため、自動では持っていけません。下のボタンでファイルに保存してから、新しいアドレスへ移動してください。';
+      document.getElementById('go').before(a, document.createElement('br'));
+      document.getElementById('go').href = TO + (search ? '?' + search : '');
+      return;
+    }
+    hash = '#import=' + enc;
+  }
+  var url = TO + (search ? '?' + search : '') + hash;
+  document.getElementById('go').href = url;
+  location.replace(url);
+})();
+</script>
+</body>
+</html>

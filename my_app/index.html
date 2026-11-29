@@ -475,6 +475,21 @@ li.target>.row::after{
   // テストモード（URL に ?demo を付けて開く）: Firebase の代わりに、このブラウザの中だけで動く簡易バックエンド（demo-backend.js）を使う
   const DEMO = /[?&]demo\b/.test(location.search) && !(window.claude && window.claude.use);
   const KEY = DEMO ? 'arbo-demo-tree' : 'goal-tree-v1';
+  // 以前のアドレス（GitHub Pages）から引っ越してきたとき: 旧ページがその端末のデータを #import= に載せて送ってくる
+  (function(){
+    const m = /^#import=([\w-]+)$/.exec(location.hash);
+    if(!m) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    try{
+      const bin = atob(m[1].replace(/-/g, '+').replace(/_/g, '/'));
+      const json = new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0)));
+      const s = JSON.parse(json);
+      if(!s || !Array.isArray(s.roots)) return;
+      const cur = localStorage.getItem('goal-tree-v1');
+      if(cur && cur !== json && !confirm('以前のアドレスで使っていたデータで、この端末のいまのデータを置き換えますか？\n（キャンセルすると、いまのデータのままにします）')) return;
+      localStorage.setItem('goal-tree-v1', json);
+    }catch(e){ console.warn('Arbo: 以前のアドレスのデータを読み込めませんでした', e); }
+  })();
   const SAMPLE = {roots:[{id:'r1',title:'ブログを公開する',type:'and',children:[
     {id:'a',title:'最初の記事を3本書く',type:'and',children:[
       {id:'a1',title:'自己紹介の記事',type:'task',progress:100},

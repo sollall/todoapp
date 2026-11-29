@@ -19,7 +19,9 @@ on:
           - 有料版にする
           - 有料版をやめる
           - 有料版の状態を見る
-          - GitHub Pages のドメインでログインを許可
+          - ログインを許可するドメインを追加
+          - バックアップを設定（毎日7日分・毎週8週分）
+          - バックアップの一覧
       email:
         description: '対象のメールアドレス（有料版の操作のとき）'
         required: false
@@ -28,6 +30,10 @@ on:
         description: '有料版の日数（有料版にするとき）'
         required: false
         default: '30'
+        type: string
+      domain:
+        description: 'ドメイン（ログインを許可するとき。空なら <owner>.github.io）'
+        required: false
         type: string
 
 permissions:
@@ -45,6 +51,7 @@ jobs:
       ACTION: ${{ github.event_name == 'push' && 'ルールを反映（firestore.rules）' || inputs.action }}
       EMAIL: ${{ inputs.email }}
       DAYS: ${{ inputs.days }}
+      DOMAIN: ${{ inputs.domain }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -101,10 +108,38 @@ jobs:
         working-directory: scripts
         run: node admin.mjs show-plan "$EMAIL"
 
-      - name: GitHub Pages のドメインでログインを許可
-        if: env.HAS_KEY == '1' && env.ACTION == 'GitHub Pages のドメインでログインを許可'
+      - name: ログインを許可するドメインを追加
+        if: env.HAS_KEY == '1' && env.ACTION == 'ログインを許可するドメインを追加'
         working-directory: scripts
-        run: node admin.mjs authorize-domain "${GITHUB_REPOSITORY_OWNER,,}.github.io"
+        run: node admin.mjs authorize-domain "${DOMAIN:-${GITHUB_REPOSITORY_OWNER,,}.github.io}"
+
+      # Firestore の自動バックアップ（Firestore の機能。Blaze プランが必要）。
+      # 毎日のものを7日分、毎週日曜（UTC）のものを8週分残す。すでにあれば作り直さない
+      - name: gcloud を用意
+        if: env.HAS_KEY == '1' && startsWith(env.ACTION, 'バックアップ')
+        uses: google-github-actions/setup-gcloud@v2
+      - name: gcloud にログイン
+        if: env.HAS_KEY == '1' && startsWith(env.ACTION, 'バックアップ')
+        run: gcloud auth activate-service-account --key-file="$GOOGLE_APPLICATION_CREDENTIALS" --project "$PROJECT_ID"
+
+      - name: バックアップを設定
+        if: env.HAS_KEY == '1' && env.ACTION == 'バックアップを設定（毎日7日分・毎週8週分）'
+        run: |
+          hint="::error::作れませんでした。Firebase が Blaze プランか、鍵のサービスアカウントに「Cloud Datastore オーナー」のロールがあるか確かめてください（README の手順）"
+          list="$(gcloud firestore backups schedules list --database='(default)' --format=json)" || { echo "$hint"; exit 1; }
+          has() { printf '%s' "$list" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.exit(JSON.parse(s||'[]').some(x=>x[process.argv[1]])?0:1))" "$1"; }
+          if has dailyRecurrence; then echo "毎日のバックアップはすでに設定されています"
+          else gcloud firestore backups schedules create --database='(default)' --recurrence=daily --retention=7d || { echo "$hint"; exit 1; }; fi
+          if has weeklyRecurrence; then echo "毎週のバックアップはすでに設定されています"
+          else gcloud firestore backups schedules create --database='(default)' --recurrence=weekly --day-of-week=SUN --retention=56d || { echo "$hint"; exit 1; }; fi
+          gcloud firestore backups schedules list --database='(default)'
+
+      - name: バックアップの一覧
+        if: env.HAS_KEY == '1' && env.ACTION == 'バックアップの一覧'
+        run: |
+          echo "## 設定"; gcloud firestore backups schedules list --database='(default)'
+          echo "## 取れているバックアップ（新しい順）"
+          gcloud firestore backups list --format='table(name.basename(),database.basename(),snapshotTime,expireTime,state)' --sort-by=~snapshotTime
 
       - name: 鍵を消す
         if: always()

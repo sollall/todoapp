@@ -55,7 +55,7 @@ URL の最後に `?demo` を付けて開くと、Firebase を使わずに、ロ�
 
 ### GitHub Pages で使う（設定手順）
 
-GitHub Pages が本番です。本番用の Firebase プロジェクトを1つ作り、その設定を GitHub に入れます。開発・検証は、テストモード（`?demo`）と手元のエミュレーターで行います（本番の Firebase を触らずに済みます）。
+いまは GitHub Pages が本番です（Firebase Hosting と独自ドメインへの引っ越しは下の「Firebase Hosting と独自ドメインへ引っ越す」）。本番用の Firebase プロジェクトを1つ作り、その設定を GitHub に入れます。開発・検証は、テストモード（`?demo`）と手元のエミュレーターで行います（本番の Firebase を触らずに済みます）。
 
 本番の設定は、Settings → Environments → **production** にまとめて置きます（設定と鍵は同じ本番用プロジェクトを指す組なので、同じ場所に置きます）。
 
@@ -84,7 +84,7 @@ GitHub Pages が本番です。本番用の Firebase プロジェクトを1つ�
 **GitHub の Actions タブで**
 
 9. 「Firebase 管理」→「Run workflow」で「ルールを反映（firestore.rules）」を実行する（以後 `main` の `firestore.rules` を変えると自動で反映されます）
-10. 同じく「GitHub Pages のドメインでログインを許可」を実行する（`<owner>.github.io` を承認済みドメインに追加します。コンソールの Authentication →「設定」→「承認済みドメイン」から手で足しても同じです）
+10. 同じく「ログインを許可するドメインを追加」を「ドメイン」を空のまま実行する（`<owner>.github.io` を承認済みドメインに追加します。コンソールの Authentication →「設定」→「承認済みドメイン」から手で足しても同じです）
 11. 「Deploy to GitHub Pages」を実行する（`main` に push しても動きます）。公開されるページの `firebase-config.js` に 7 の設定が入ります
 
 ローカル（`npm run dev`）で試すときは、`my_app/public/firebase-config.js` に同じ設定を書きます（`localhost` は最初から承認済みです）。
@@ -115,13 +115,60 @@ GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json node admin.mjs set-plan someone
 firebase emulators:start --only auth,firestore --project demo-arbo
 ```
 
-### Firebase Hosting で公開する（任意）
+### Firebase Hosting と独自ドメインへ引っ越す
 
-GitHub Pages の代わりに Firebase Hosting でも公開できます（`firebase.json` にビルドと公開先を設定済み）。この場合、承認済みドメインの追加は不要です。
+有料で公開するため、本番を GitHub Pages から Firebase Hosting（独自ドメイン）へ移します。`main` に push すると「Deploy to Firebase Hosting」（`.github/workflows/firebase-hosting.yml`）が Firebase Hosting に公開します。鍵（`FIREBASE_SERVICE_ACCOUNT`）が未登録のあいだは飛ばします。
+GitHub Pages は、production 環境の Variable `MOVED_TO` を入れるまでこれまで通りアプリを公開し続けるので、新しいドメインで動くのを確かめてから切り替えられます。
+
+**1. Firebase Hosting で公開する**
+
+1. Google Cloud コンソールの「IAM」で、`FIREBASE_SERVICE_ACCOUNT` の鍵のサービスアカウント（`firebase-adminsdk-…@<プロジェクトID>.iam.gserviceaccount.com`）に **Firebase Hosting 管理者** のロールを足す
+2. Actions →「Deploy to Firebase Hosting」→「Run workflow」。`https://<プロジェクトID>.web.app` で開けることを確かめる（このドメインは最初から承認済みなのでログインもできる）
+
+**2. 独自ドメインをつなぐ**
+
+3. ドメインを用意する（お名前.com・Google 以外の登録業者・Cloudflare など。どこでも可）
+4. Firebase コンソール →「Hosting」→「カスタムドメインを追加」でドメイン（例: `arbo.example.com`）を入れ、表示される DNS レコード（TXT と A、または CNAME）をドメインの登録業者の画面で追加する。確認と SSL 証明書の発行に数分〜24時間かかる
+5. Actions →「Firebase 管理」→「ログインを許可するドメインを追加」を、「ドメイン」に 4 のドメインを入れて実行する（すでに入っていれば何もしない）
+6. ログインの画面に `<プロジェクトID>.firebaseapp.com` ではなく自分のドメインを出す（Safari などでリダイレクトのログインが失敗しないようにもなる）:
+   - Google Cloud コンソール →「API とサービス」→「認証情報」→ OAuth 2.0 クライアント「Web client (auto created by Google Service)」の「承認済みのリダイレクト URI」に `https://<ドメイン>/__/auth/handler` を足す
+   - 「OAuth 同意画面（ブランディング）」のアプリ名・サポートメール・ホームページ・プライバシーポリシー・利用規約の URL を入れ、「承認済みドメイン」に自分のドメインを足す
+   - production 環境の Variable `FIREBASE_CONFIG` の `authDomain` を自分のドメインに変え、「Deploy to Firebase Hosting」を実行し直す
+7. 新しいドメインで、ログイン・共有・有料版の切り替えが動くことを確かめる（「招待と有料版の動作を確かめる」の手順）
+
+**3. GitHub Pages から新しいドメインへ送る**
+
+8. production 環境の Variables に `MOVED_TO` を作り、新しい URL（例: `https://arbo.example.com`。最後の `/` は不要）を入れる
+9. Actions →「Deploy to GitHub Pages」を実行する。以後 GitHub Pages には、アプリの代わりに `pages-moved/` の「引っ越しました」ページが出る。このページは
+   - 開いた人をそのまま新しいドメインへ移動させる（`?demo` や共有リンクの `#tree=…` はそのまま引き継ぐ）
+   - ログインせずに使っていた人のデータ（この端末の localStorage。ドメインが変わると読めなくなる）を URL の `#import=` に載せて持っていき、新しいドメインのアプリが受け取って保存する（`#` より後ろはサーバーに送られない）。大きすぎて載せられないときは、ファイルに保存するボタンを出す
+   - 以前の Service Worker とキャッシュを片付ける
+   - ログインして使っていた人のデータはクラウドにあるので、新しいドメインでもう一度ログインすれば同じように使える
+10. ホーム画面に入れた PWA や Microsoft Store 版は古い URL を指しているので、Store 版は新しい URL でパッケージを作り直して出し直す（「Microsoft Store への公開手順」）。ホーム画面のものは利用者に入れ直してもらう
+11. しばらく（数か月）たって古い URL から来る人がいなくなったら、Settings → Pages を止めてよい。止めたあとは古い URL のデータを持ち出せなくなるので、急がない
+
+公開の設定は `firebase.json` の `hosting` にあります（ビルド・HTML や JS を毎回確かめるキャッシュ設定・基本的なセキュリティヘッダー）。
+
+### Firestore のバックアップ
+
+Firestore の「スケジュールされたバックアップ」で、毎日のものを7日分、毎週日曜（UTC）のものを8週分、自動で取ります。**Blaze（従量課金）プランが必要**です（料金は保存量に応じて少額。データが小さいうちはほぼかからない）。
+
+1. Firebase コンソールでプロジェクトを Blaze プランにする（予算アラートも設定しておく）
+2. Google Cloud コンソールの「IAM」で、鍵のサービスアカウントに **Cloud Datastore オーナー** のロールを足す
+3. Actions →「Firebase 管理」→「バックアップを設定（毎日7日分・毎週8週分）」を実行する（何度実行しても同じ設定のまま）
+4. 翌日以降に「バックアップの一覧」を実行し、バックアップが取れていることを確かめる
+
+**戻すとき**（誤って消したデータを取り戻す）: バックアップは元のデータベースを上書きせず、別のデータベースとして復元します。Cloud Shell などで
 
 ```bash
-firebase deploy --only hosting
+gcloud firestore backups list --project <プロジェクトID>
+gcloud firestore databases restore --project <プロジェクトID> \
+  --source-backup=projects/<プロジェクトID>/locations/<場所>/backups/<バックアップID> \
+  --destination-database=restore-YYYYMMDD
 ```
+
+を実行し、Firebase コンソールでそのデータベースを開いて、必要なツリー（`trees/{ID}` の `json`）を元のデータベースへ写します。写し終わったら復元したデータベースは削除します（残すと保存料金がかかる）。
+直近7日のどの時点にでも戻したいときは、Firestore の「ポイントインタイム リカバリ（PITR）」も有効にできます（`gcloud firestore databases update --database='(default)' --enable-pitr`。別料金）。
 
 ## 起動方法
 
@@ -138,9 +185,9 @@ npm run dev
 - `npm run build` - プロダクションビルド（`dist/` に出力）
 - `npm run preview` - ビルド後のプレビュー
 
-## 公開（GitHub Pages）
+## 公開
 
-`main` に push すると `.github/workflows/deploy.yml` がビルドして GitHub Pages に公開します（Actions タブから手動実行も可）。
+`main` に push すると、`.github/workflows/firebase-hosting.yml` が Firebase Hosting に、`.github/workflows/deploy.yml` が GitHub Pages に公開します（Actions タブから手動実行も可。GitHub Pages は `MOVED_TO` を入れると引っ越しページになります。上の「Firebase Hosting と独自ドメインへ引っ越す」）。
 初回のみ、リポジトリの Settings → Pages → Build and deployment の Source を「GitHub Actions」にしてください。
 
 ## アプリとしてインストール（PWA）
@@ -153,7 +200,7 @@ npm run dev
 
 ## Microsoft Store への公開手順
 
-1. `main` に push して GitHub Pages に公開されたことを確認する
+1. `main` に push して公開されたことを確認する（独自ドメインへ引っ越したあとは、その URL を使う）
 2. https://www.pwabuilder.com に公開 URL を入れて診断し、「Package For Stores」→ Windows でパッケージを作る
 3. Partner Center（https://partner.microsoft.com/dashboard）で開発者登録（個人は無料）し、アプリ名を予約する
 4. 予約で表示される Package ID・Publisher などを PWABuilder に入れてパッケージを作り直し、`.msixbundle` を Partner Center にアップロードして審査に出す
