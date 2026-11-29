@@ -663,7 +663,7 @@ li.target>.row::after{
   // 文字の入力中に画面を作り直すとカーソルが飛ぶので、ほかの人の変更は入力欄を離れてから反映する
   const editing = () => {
     const a = document.activeElement;
-    return !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|number|search|)$/.test(a.type)));
+    return !!a && !a.readOnly && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|number|search|)$/.test(a.type)));
   };
   function applyRemote(json){
     if(json === lastJson) return;
@@ -732,10 +732,24 @@ li.target>.row::after{
     const RO_OFF = '閲覧のみ（オフラインのため。つながると編集できます）';
     RO = RO_PRO;
     // オフライン: ブラウザの判定に加え、Firestore から届くデータがキャッシュのまま（サーバーとつながっていない）状態が続いたらオフラインとみなす
-    let netOff = !navigator.onLine, cacheOff = false, cacheTimer = null;
+    let netOff = !navigator.onLine, cacheOff = false, cacheTimer = null, droppedEdit = false;
     const offline = () => netOff || cacheOff;
-    window.addEventListener('offline', () => { netOff = true; applyLock(); });
-    window.addEventListener('online', () => { netOff = false; applyLock(); });
+    // つながった直後は手元のデータが古いままのことがあるので、サーバーから最新を取れてから編集できるように戻す
+    let onTreeSnap = null, recheckTimer = null;
+    async function recheck(){
+      clearTimeout(recheckTimer); recheckTimer = null;
+      if(!navigator.onLine) return;
+      const id = treeId;
+      if(!id || !meta || meta.members.length <= 1){ netOff = false; applyLock(); return; }
+      try{
+        const x = await ff.getDocFromServer(ff.doc(fdb, 'trees', id));
+        if(!navigator.onLine) return;
+        netOff = false;
+        if(treeId === id && onTreeSnap) onTreeSnap(x); else applyLock();
+      }catch(e){ if(navigator.onLine) recheckTimer = setTimeout(recheck, 4000); }
+    }
+    window.addEventListener('offline', () => { clearTimeout(recheckTimer); recheckTimer = null; netOff = true; applyLock(); });
+    window.addEventListener('online', recheck);
     function setFromCache(c){
       clearTimeout(cacheTimer); cacheTimer = null;
       if(!c){ if(cacheOff){ cacheOff = false; applyLock(); } return; }
@@ -812,7 +826,7 @@ li.target>.row::after{
 
     function detach(){
       if(unsub){ unsub(); unsub = null; }
-      clearTimeout(cacheTimer); cacheTimer = null; cacheOff = false;
+      clearTimeout(cacheTimer); cacheTimer = null; cacheOff = false; onTreeSnap = null; droppedEdit = false;
       dbRef = null; setReadOnly(false); lastJson = null; remoteJson = null; treeId = null; meta = null;
       cloudSync = null;
     }
@@ -847,16 +861,16 @@ li.target>.row::after{
       RO = why === 'off' ? RO_OFF : RO_PRO;
       const lock = !!why;
       if(lock === readOnly){ if(lock && Date.now() >= noticeUntil) setStatus(RO); return; }
+      if(lock) droppedEdit = why === 'off' && !!saveTimer;   // まだ送っていない変更があった
       setReadOnly(lock);
       if(lock) setStatus(RO);
       else {
         setStatus(SHARED);
         // 閲覧のみのあいだに送らなかった変更は捨てて、クラウドの最新に合わせる
         const json = typeof meta.json === 'string' ? meta.json : null;
-        if(json && json !== JSON.stringify(state)){
-          lastJson = null; applyRemote(json);
-          if(wasOff) notice('オフラインになる前に保存しきれなかった変更は取り消し、共有の最新の内容に合わせました');
-        }
+        if(json && json !== JSON.stringify(state)){ lastJson = null; applyRemote(json); }
+        if(wasOff && droppedEdit) notice('オフラインになる前に保存しきれなかった変更は取り消し、共有の最新の内容に合わせました');
+        droppedEdit = false;
       }
       if(!$('#share').hidden) renderShare();
     }
@@ -892,18 +906,19 @@ li.target>.row::after{
       updateLabel(); setStatus(readOnly ? RO : SHARED);
       try{ localStorage.setItem('arbo-tree:' + u.uid, id); }catch(e){}
       ff.setDoc(userDoc(), {last: id}, {merge: true}).catch(() => {});
-      unsub = ff.onSnapshot(r, {includeMetadataChanges: true}, x => {
+      onTreeSnap = x => {
         if(treeId !== id) return;
-        setFromCache(!!x.metadata.fromCache);
         if(!x.exists()){ goPersonal('「' + treeName(meta) + '」を開けなくなりました（削除されたか、共有から外れました）'); return; }
         const before = JSON.stringify([meta.members, meta.names]);
         meta = x.data(); updateLabel(); if(!saveTimer && !saving && !readOnly && Date.now() >= noticeUntil) setStatus(SHARED);
+        setFromCache(!!x.metadata.fromCache);
         applyLock();
         if(!$('#share').hidden) renderShare();
         const json = typeof meta.json === 'string' ? meta.json : null;
         if(!x.metadata.hasPendingWrites && json && json !== lastJson) applyRemote(json);
         else if(before !== JSON.stringify([meta.members, meta.names])){ const moved = syncMembers(); render(); if(moved && !readOnly) save(); }   // メンバーだけ変わった
-      }, e => {
+      };
+      unsub = ff.onSnapshot(r, {includeMetadataChanges: true}, onTreeSnap, e => {
         if(treeId !== id) return;
         if(e && e.code === 'permission-denied' && id !== personalId) goPersonal('「' + treeName(meta) + '」を開けなくなりました（削除されたか、共有から外れました）');
         else setStatus('クラウドと同期できません（この端末には保存済み）');
@@ -1956,7 +1971,7 @@ li.target>.row::after{
     toastTimer = setTimeout(() => { $('#toast').hidden = true; undoSnap = null; }, 6000);
   }
   $('#undo').addEventListener('click', () => {
-    if(!undoSnap) return;
+    if(!undoSnap || readOnly) return;
     state = undoSnap; undoSnap = null; $('#toast').hidden = true;
     render(); save();
   });

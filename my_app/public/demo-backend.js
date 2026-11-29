@@ -137,6 +137,7 @@ export const ff = {
     if(!canRead(db, ref.path)) throw deny();
     return snapOf(ref.path, db[ref.path]);
   },
+  getDocFromServer: ref => ff.getDoc(ref),
   async getDocs(q){
     const db = loadDb(), pre = q.cpath + '/';
     const docs = Object.keys(db)
