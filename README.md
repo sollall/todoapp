@@ -53,8 +53,17 @@ URL の最後に `?demo` を付けて開くと、Firebase を使わずに、ロ�
 
 ### GitHub Pages で使う（設定手順）
 
-公開ページを開発用の Firebase につなぐときは、開発用のプロジェクトを作って、その設定と鍵を下の手順で入れます（本番用とは別のプロジェクトにしておくと、検証で本番のデータを触らずに済みます）。
+GitHub Pages が本番です。本番用の Firebase プロジェクトを1つ作り、その設定を GitHub に入れます。開発・検証は、テストモード（`?demo`）と手元のエミュレーターで行います（本番の Firebase を触らずに済みます）。
 
+本番の設定の置き場所:
+
+| 入れるもの | 置き場所 | 理由 |
+|---|---|---|
+| `FIREBASE_CONFIG`（`apiKey` など） | Settings → Secrets and variables → Actions → **Variables** | ブラウザに配られる公開情報なので、隠す必要がない |
+| `FIREBASE_SERVICE_ACCOUNT`（管理用の鍵） | Settings → Environments → **production** → **Secrets** | 管理者権限の鍵なので秘密。リポジトリには置かない |
+
+`production` 環境は「Firebase 管理」ワークフローが使います。Settings → Environments → production で「Deployment branches」を `main` だけにしておくと、ほかのブランチから本番の鍵を使えなくなります（「Required reviewers」を付けると、実行のたびに承認が必要になります）。
+鍵が未登録のあいだは、push 時のルールの反映は飛ばします（失敗にはなりません）。鍵と `FIREBASE_CONFIG` のプロジェクトが違うときは、間違ったプロジェクトを触らないよう止まります。
 
 **Firebase コンソール（https://console.firebase.google.com）で**
 
@@ -64,10 +73,10 @@ URL の最後に `?demo` を付けて開くと、Firebase を使わずに、ロ�
 4. 「プロジェクトの設定」→「全般」→「マイアプリ」でウェブアプリ（`</>`）を追加し、表示される `const firebaseConfig = { ... };` をコピーしておく
 5. 「プロジェクトの設定」→「サービス アカウント」→「新しい秘密鍵の生成」で鍵（JSON ファイル）をダウンロードする（**この鍵は秘密です。リポジトリにコミットしたり人に渡したりしないでください**）
 
-**GitHub のリポジトリの Settings → Secrets and variables → Actions で**
+**GitHub のリポジトリの Settings で**
 
-6. 「Variables」タブに `FIREBASE_CONFIG` を作り、4 でコピーした `const firebaseConfig = { ... };` をそのまま貼る（`{ ... }` の部分だけでも可。`upgradeUrl: "https://..."` を足すと購入ページへのボタンが出ます）
-7. 「Secrets」タブに `FIREBASE_SERVICE_ACCOUNT` を作り、5 の JSON ファイルの中身を全部貼る
+6. 「Secrets and variables」→「Actions」→「Variables」タブに `FIREBASE_CONFIG` を作り、4 でコピーした `const firebaseConfig = { ... };` をそのまま貼る（`{ ... }` の部分だけでも可。`upgradeUrl: "https://..."` を足すと購入ページへのボタンが出ます）
+7. 「Environments」→「New environment」で `production` を作り（すでにあればそれを開く）、「Environment secrets」に `FIREBASE_SERVICE_ACCOUNT` を作って、5 の JSON ファイルの中身を全部貼る。「Deployment branches and tags」は「Selected branches and tags」にして `main` だけを追加する
 
 **GitHub の Actions タブで**
 

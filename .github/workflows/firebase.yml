@@ -1,6 +1,10 @@
 name: Firebase 管理
 
-# リポジトリの Secrets に FIREBASE_SERVICE_ACCOUNT（Firebase のサービスアカウントの鍵 JSON の中身）が必要
+# 本番の Firebase を操作する。設定の置き場所:
+#   - FIREBASE_SERVICE_ACCOUNT … 本番用 Firebase のサービスアカウントの鍵（JSON の中身）。
+#       Settings → Environments → production の Secret に入れる（リポジトリの Secret でも動く）
+#   - FIREBASE_CONFIG … 公開ページがつなぐ Firebase の設定。リポジトリの Variable（deploy.yml も使う）
+# 鍵と FIREBASE_CONFIG のプロジェクトが違うときは、間違ったプロジェクトを触らないよう止まる
 on:
   push:
     branches: [main]
@@ -37,6 +41,7 @@ concurrency:
 jobs:
   admin:
     runs-on: ubuntu-latest
+    environment: production
     env:
       ACTION: ${{ github.event_name == 'push' && 'ルールを反映（firestore.rules）' || inputs.action }}
       EMAIL: ${{ inputs.email }}
@@ -49,38 +54,56 @@ jobs:
       - name: サービスアカウントの鍵を用意する
         env:
           SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_CONFIG: ${{ vars.FIREBASE_CONFIG }}
         run: |
-          if [ -z "$SA" ]; then echo "::error::Secrets に FIREBASE_SERVICE_ACCOUNT がありません（README の手順を見てください）"; exit 1; fi
+          if [ -z "$SA" ]; then
+            if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+              # Firebase をまだ設定していないリポジトリでは、push のたびに失敗にしない
+              echo "::warning::FIREBASE_SERVICE_ACCOUNT が未設定なので、ルールの反映を飛ばしました（README の手順を見てください）"
+              exit 0
+            fi
+            echo "::error::FIREBASE_SERVICE_ACCOUNT がありません（Settings → Environments → production の Secret に入れてください）"; exit 1
+          fi
           printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          project="$(node -p "require('$RUNNER_TEMP/sa.json').project_id")"
           echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/sa.json" >> "$GITHUB_ENV"
-          echo "PROJECT_ID=$(node -p "require('$RUNNER_TEMP/sa.json').project_id")" >> "$GITHUB_ENV"
+          echo "PROJECT_ID=$project" >> "$GITHUB_ENV"
+          echo "HAS_KEY=1" >> "$GITHUB_ENV"
+          echo "操作する Firebase プロジェクト: $project"
+          # 公開ページがつないでいるプロジェクトと同じか確かめる
+          if [ -n "$FIREBASE_CONFIG" ]; then
+            page="$(printf '%s' "$FIREBASE_CONFIG" | grep -oE "projectId[\"']?[[:space:]]*:[[:space:]]*[\"'][^\"']+" | head -1 | sed -E "s/.*[\"']//")"
+            if [ -n "$page" ] && [ "$page" != "$project" ]; then
+              echo "::error::鍵のプロジェクト（$project）と FIREBASE_CONFIG のプロジェクト（$page）が違います"; exit 1
+            fi
+          fi
 
       - name: ルールを反映
-        if: env.ACTION == 'ルールを反映（firestore.rules）'
+        if: env.HAS_KEY == '1' && env.ACTION == 'ルールを反映（firestore.rules）'
         run: npx --yes firebase-tools@15 deploy --only firestore:rules --project "$PROJECT_ID" --non-interactive
 
       - name: 管理スクリプトを用意
-        if: env.ACTION != 'ルールを反映（firestore.rules）'
+        if: env.HAS_KEY == '1' && env.ACTION != 'ルールを反映（firestore.rules）'
         working-directory: scripts
         run: npm ci
 
       - name: 有料版にする
-        if: env.ACTION == '有料版にする'
+        if: env.HAS_KEY == '1' && env.ACTION == '有料版にする'
         working-directory: scripts
         run: node admin.mjs set-plan "$EMAIL" "$DAYS"
 
       - name: 有料版をやめる
-        if: env.ACTION == '有料版をやめる'
+        if: env.HAS_KEY == '1' && env.ACTION == '有料版をやめる'
         working-directory: scripts
         run: node admin.mjs set-plan "$EMAIL" 0
 
       - name: 有料版の状態を見る
-        if: env.ACTION == '有料版の状態を見る'
+        if: env.HAS_KEY == '1' && env.ACTION == '有料版の状態を見る'
         working-directory: scripts
         run: node admin.mjs show-plan "$EMAIL"
 
       - name: GitHub Pages のドメインでログインを許可
-        if: env.ACTION == 'GitHub Pages のドメインでログインを許可'
+        if: env.HAS_KEY == '1' && env.ACTION == 'GitHub Pages のドメインでログインを許可'
         working-directory: scripts
         run: node admin.mjs authorize-domain "${GITHUB_REPOSITORY_OWNER,,}.github.io"
 
