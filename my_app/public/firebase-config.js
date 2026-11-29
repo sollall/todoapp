@@ -8,6 +8,7 @@ window.FIREBASE_CONFIG = {
   storageBucket: '',
   messagingSenderId: '',
   appId: '',
-  // 有料版の購入ページの URL（あれば共有画面に「有料版について」ボタンを出す）
+  // 有料版の購入ページの URL（あれば共有画面にボタンを出す）。Stripe の Payment Link（https://buy.stripe.com/...）なら
+  // 「有料版を購入」ボタンになり、支払いが済むと自動で有料版になる（README の「Stripe で買い切りの有料版を売る」）
   upgradeUrl: '',
 };

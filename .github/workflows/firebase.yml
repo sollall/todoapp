@@ -3,11 +3,13 @@ name: Firebase 管理
 # 本番の Firebase を操作する。設定は Settings → Environments → production にまとめて置く:
 #   - Secret   FIREBASE_SERVICE_ACCOUNT … 本番用 Firebase のサービスアカウントの鍵（JSON の中身）
 #   - Variable FIREBASE_CONFIG          … 公開ページがつなぐ Firebase の設定（deploy.yml も使う）
+#   - Secret   STRIPE_WEBHOOK_SECRET    … （Stripe で売るとき）Webhook の署名シークレット（whsec_...）
+#   - Variable STRIPE_PAYMENT_LINK      … （任意）Payment Link の ID（plink_...）。入れるとそのリンクの支払いだけを有料版にする
 # 鍵と FIREBASE_CONFIG のプロジェクトが違うときは、間違ったプロジェクトを触らないよう止まる
 on:
   push:
     branches: [main]
-    paths: [firestore.rules]
+    paths: [firestore.rules, 'functions/**']
   workflow_dispatch:
     inputs:
       action:
@@ -16,6 +18,7 @@ on:
         type: choice
         options:
           - ルールを反映（firestore.rules）
+          - 決済の Webhook を反映（functions）
           - 有料版にする
           - 有料版をやめる
           - 有料版の状態を見る
@@ -42,7 +45,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     env:
-      ACTION: ${{ github.event_name == 'push' && 'ルールを反映（firestore.rules）' || inputs.action }}
+      # push のときはルールと（Stripe を設定済みなら）functions の両方を反映する
+      ACTION: ${{ github.event_name == 'push' && 'push' || inputs.action }}
       EMAIL: ${{ inputs.email }}
       DAYS: ${{ inputs.days }}
     steps:
@@ -78,11 +82,36 @@ jobs:
           fi
 
       - name: ルールを反映
-        if: env.HAS_KEY == '1' && env.ACTION == 'ルールを反映（firestore.rules）'
+        if: env.HAS_KEY == '1' && (env.ACTION == 'ルールを反映（firestore.rules）' || env.ACTION == 'push')
         run: npx --yes firebase-tools@15 deploy --only firestore:rules --project "$PROJECT_ID" --non-interactive
 
+      # Stripe の支払いを受けて有料版にする Cloud Functions（functions/）。Firebase は Blaze プランが必要
+      - name: 決済の Webhook を反映
+        if: env.HAS_KEY == '1' && (env.ACTION == '決済の Webhook を反映（functions）' || env.ACTION == 'push')
+        env:
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          STRIPE_PAYMENT_LINK: ${{ vars.STRIPE_PAYMENT_LINK }}
+        run: |
+          if [ -z "$STRIPE_WEBHOOK_SECRET" ]; then
+            if [ "$ACTION" = "push" ]; then
+              # Stripe を使っていないリポジトリでは、push のたびに失敗にしない
+              echo "::notice::STRIPE_WEBHOOK_SECRET が未設定なので、functions の反映を飛ばしました"
+              exit 0
+            fi
+            echo "::error::STRIPE_WEBHOOK_SECRET がありません（Settings → Environments → production の Secret に入れてください）"; exit 1
+          fi
+          case "$STRIPE_WEBHOOK_SECRET" in
+            whsec_*) ;;
+            *) echo "::error::STRIPE_WEBHOOK_SECRET は whsec_ で始まる署名シークレットを入れてください（sk_ で始まる API キーではありません）"; exit 1 ;;
+          esac
+          printf 'STRIPE_WEBHOOK_SECRET=%s\nSTRIPE_PAYMENT_LINK=%s\n' "$STRIPE_WEBHOOK_SECRET" "$STRIPE_PAYMENT_LINK" > functions/.env
+          npm --prefix functions ci
+          npm --prefix functions test
+          npx --yes firebase-tools@15 deploy --only functions --project "$PROJECT_ID" --non-interactive --force
+          echo "Stripe に登録する Webhook の URL: https://asia-northeast1-$PROJECT_ID.cloudfunctions.net/stripeWebhook"
+
       - name: 管理スクリプトを用意
-        if: env.HAS_KEY == '1' && env.ACTION != 'ルールを反映（firestore.rules）'
+        if: env.HAS_KEY == '1' && (env.ACTION == '有料版にする' || env.ACTION == '有料版をやめる' || env.ACTION == '有料版の状態を見る' || env.ACTION == 'GitHub Pages のドメインでログインを許可')
         working-directory: scripts
         run: npm ci
 
@@ -108,4 +137,4 @@ jobs:
 
       - name: 鍵を消す
         if: always()
-        run: rm -f "$RUNNER_TEMP/sa.json"
+        run: rm -f "$RUNNER_TEMP/sa.json" functions/.env

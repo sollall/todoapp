@@ -1,0 +1,18 @@
+{
+  "name": "arbo-functions",
+  "private": true,
+  "type": "module",
+  "description": "Arbo の Cloud Functions（Stripe の支払いを受けて有料版にする）",
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.5.1",
+    "firebase-functions": "^7.4.0",
+    "stripe": "^23.2.0"
+  }
+}

@@ -78,6 +78,11 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Stripe の支払いの記録（返金のときにだれの支払いかを引く）。読み書きはサーバー（Cloud Functions）だけ
+    match /payments/{id} {
+      allow read, write: if false;
+    }
+
     // 各ユーザーの設定（自分のツリーの ID・最後に開いたツリー）と、以前の保存場所（users/{uid}/trees/main）
     match /users/{uid}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == uid;

@@ -30,11 +30,11 @@ if(cmd === 'set-plan'){
   const uid = await uidOf(arg);
   const ref = getFirestore(app).doc('plans/' + uid);
   if(days === 0){
-    await ref.set({until: Timestamp.fromMillis(Date.now() - 1000), email: arg.toLowerCase(), updatedAt: Timestamp.now()}, {merge: true});
+    await ref.set({until: Timestamp.fromMillis(Date.now() - 1000), lifetime: false, email: arg.toLowerCase(), updatedAt: Timestamp.now()}, {merge: true});
     console.log(arg + '（' + uid + '）の有料版をやめました');
   } else {
     const until = Timestamp.fromMillis(Date.now() + days * 864e5);
-    await ref.set({until, email: arg.toLowerCase(), updatedAt: Timestamp.now()}, {merge: true});
+    await ref.set({until, lifetime: false, email: arg.toLowerCase(), updatedAt: Timestamp.now()}, {merge: true});
     console.log(arg + '（' + uid + '）を ' + fmt(until) + ' まで有料版にしました');
   }
 } else if(cmd === 'show-plan'){
@@ -42,6 +42,7 @@ if(cmd === 'set-plan'){
   const s = await getFirestore(app).doc('plans/' + uid).get();
   const until = s.exists ? s.get('until') : null;
   if(!until) console.log(arg + '（' + uid + '）: 無料版');
+  else if(s.get('lifetime') && until.toMillis() > Date.now()) console.log(arg + '（' + uid + '）: 有料版（買い切り）');
   else console.log(arg + '（' + uid + '）: ' + (until.toMillis() > Date.now() ? '有料版（' + fmt(until) + ' まで）' : '無料版（' + fmt(until) + ' に期限切れ）'));
 } else if(cmd === 'authorize-domain'){
   const domain = (arg || '').trim().toLowerCase();

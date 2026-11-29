@@ -728,6 +728,18 @@ li.target>.row::after{
     const planCache = new Map();   // uid → 有料版か（共有画面のメンバー一覧に出す）
     const proOf = d => !!(d && d.until && typeof d.until.toMillis === 'function' && d.until.toMillis() > Date.now());
     const UPGRADE = DEMO ? '' : (FB.upgradeUrl || '');
+    // 購入ページが Stripe の Payment Link のときは、だれの支払いか分かるように UID とメールアドレスを付けて開く
+    //（支払いが済むと Cloud Functions の stripeWebhook が plans/{uid} を書き、この画面はすぐ有料版に変わる）
+    const upgradeHref = () => {
+      try{
+        const url = new URL(UPGRADE);
+        if(url.hostname !== 'buy.stripe.com' || !user) return UPGRADE;
+        url.searchParams.set('client_reference_id', user.uid);
+        if(user.email) url.searchParams.set('prefilled_email', user.email);
+        return url.href;
+      }catch(e){ return UPGRADE; }
+    };
+    const UPGRADE_BUY = (() => { try{ return new URL(UPGRADE).hostname === 'buy.stripe.com'; }catch(e){ return false; } })();
     const RO_PRO = '閲覧のみ（共有中のツリーの編集は有料版の機能です）';
     const RO_OFF = '閲覧のみ（オフラインのため。つながると編集できます）';
     RO = RO_PRO;
@@ -948,14 +960,17 @@ li.target>.row::after{
       demoUI();
       if(unsubPlan){ unsubPlan(); unsubPlan = null; }
       myPro = false;
-      let planReady = null;
+      let planReady = null, planFirst = true;
       const planLoaded = new Promise(res => { planReady = res; setTimeout(res, 3000); });
       if(u) unsubPlan = ff.onSnapshot(ff.doc(fdb, 'plans', u.uid), x => {
+        // 最初の（サーバーからの）状態が届いたあとで無料版 → 有料版に変わったときだけ知らせる
+        const was = myPro, first = planFirst; if(!(x.metadata && x.metadata.fromCache)) planFirst = false;
         myPro = proOf(x.exists() ? x.data() : null);
         planReady(); demoUI();
         planCache.set(u.uid, myPro);
         applyLock();
         if(!$('#share').hidden) renderShare();
+        if(myPro && !was && !first) notice('有料版になりました。共有中のツリーを編集できます');
       }, () => {});
       if(!u){ setStatus(hashTree() ? 'ログインすると共有されたツリーを開けます' : 'この端末に保存'); return; }
       setStatus('読み込み中…');
@@ -1052,6 +1067,7 @@ li.target>.row::after{
         ? 'あなたは無料版のため、このツリーは閲覧のみです。共有中のツリーを編集できるのは有料版のユーザーだけです。'
         : '招待はだれでもできますが、共有したツリーを編集できるのは有料版のユーザーだけです（無料版の人は閲覧のみ）。あなたも無料版のため、招待すると閲覧のみになります。';
       $('#shUpgrade').hidden = !UPGRADE;
+      if(UPGRADE) $('#shUpgrade').href = upgradeHref();
       $('#shCopy').hidden = !shared;
       $('#shLeave').hidden = owner;
       $('#shDelete').hidden = !owner || treeId === personalId;
@@ -1059,7 +1075,7 @@ li.target>.row::after{
       const o = $('#shTree').querySelector('option[value="' + treeId + '"]');
       if(o){ o.selected = true; }
     }
-    if(UPGRADE) $('#shUpgrade').href = UPGRADE;
+    if(UPGRADE_BUY) $('#shUpgrade').textContent = '有料版を購入';
     $('#share').addEventListener('click', e => { if(e.target.id === 'share') closeShare(); });
     $('#shClose').addEventListener('click', closeShare);
     document.addEventListener('keydown', e => { if(e.key === 'Escape' && !$('#share').hidden){ closeShare(); e.preventDefault(); } });

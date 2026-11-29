@@ -36,10 +36,36 @@ Claude の Artifact として公開した場合は、共有された全員が同
 - 閲覧のみのあいだは、画面でもタスクの追加・削除・名前や進捗の変更などができなくなります（折りたたみや進捗の記録を読むことはできます）
 - 期限が切れるとその人は閲覧のみになり、更新すればすぐ編集できるようになります（再読み込みは不要）
 - 共有画面のメンバー一覧に、各メンバーが「有料版・編集できます」「無料版・閲覧のみ」「まだ開いていません」（まだ一度もそのツリーを開いていない人）のどれかを表示します
-- `firebase-config.js` に `upgradeUrl`（購入ページの URL）を書くと、無料版の人の共有画面に「有料版について」ボタンが出ます
+- `firebase-config.js` に `upgradeUrl`（購入ページの URL）を書くと、無料版の人の共有画面に「有料版について」ボタンが出ます。Stripe の Payment Link（`https://buy.stripe.com/...`）なら「有料版を購入」ボタンになり、支払いが済むと自動で有料版になります（下の「Stripe で買い切りの有料版を売る」）
 
 有料版の付け外しは Actions の「Firebase 管理」（「有料版にする」「有料版をやめる」）からできます。手動でやるときは、Firebase コンソールの Firestore で `plans` コレクションにそのユーザーの UID（Authentication の画面で確認）を ID にしたドキュメントを作り、`until` フィールドをタイムスタンプ型で期限の日時にします。
-決済と連動させる場合は、Stripe などの Webhook を受けた Cloud Functions（Blaze プランが必要）から Admin SDK で `plans/{uid}.until` を更新します。
+
+### Stripe で買い切りの有料版を売る
+
+Stripe の Payment Link（Stripe が用意する支払いページ）で売り、支払いが済んだら自動で有料版にします。一度払えばずっと有料版です。
+
+- 無料版の人の共有画面に「有料版を購入」ボタンが出ます。押すと、だれの支払いか分かるように UID（`client_reference_id`）とメールアドレスを付けて Payment Link を開きます
+- 支払いが済むと、Stripe が Cloud Functions の `stripeWebhook`（`functions/`）に知らせます。署名を確かめたうえで `plans/{uid}` を `until: 2999-12-31`・`lifetime: true` にするので、開いたままのアプリは再読み込みなしで編集できるようになります
+- UID が付いていない支払い（Payment Link を直接開いた場合など）は、支払いに使ったメールアドレスのユーザーを有料版にします。どちらでも見つからないときは有料版にせず、Functions のログにエラーを残します（Actions の「有料版にする」で手動で付けてください）
+- 全額返金すると有料版をやめます（一部返金では変わりません）。支払いの記録は `payments/{支払いの ID}` に残り、アプリからは読み書きできません
+- Stripe の API キー（`sk_...`）は使いません。必要なのは Webhook の署名シークレット（`whsec_...`）だけです
+
+**設定手順**（先に下の「GitHub Pages で使う」の 1〜9 を済ませておきます）
+
+1. Firebase コンソールでプロジェクトを **Blaze プラン**（従量課金）にする（Cloud Functions に必要。この使い方ならふつう無料枠に収まります）
+2. Google Cloud コンソール（https://console.cloud.google.com）の「IAM と管理」→「IAM」で、`FIREBASE_SERVICE_ACCOUNT` に入れた鍵のサービスアカウント（`firebase-adminsdk-...`）に「Cloud Functions 管理者」と「サービス アカウント ユーザー」のロールを足す（functions の反映に必要。権限が足りないときは Actions のログに足りない権限が出ます）
+3. Stripe のダッシュボードで商品を作り（価格は「一回限り」）、その Payment Link を作る。`https://buy.stripe.com/...` の URL をコピーしておく
+4. Stripe の「開発者」→「Webhook」でエンドポイントを追加する。URL は `https://asia-northeast1-<Firebase のプロジェクト ID>.cloudfunctions.net/stripeWebhook`、イベントは `checkout.session.completed`・`checkout.session.async_payment_succeeded`・`charge.refunded` の3つ。作ったあとに表示される「署名シークレット」（`whsec_...`）をコピーしておく
+5. GitHub の Settings → Environments → `production` の「Environment secrets」に `STRIPE_WEBHOOK_SECRET` を作り、4 の署名シークレットを貼る
+6. 同じ画面の Variable `FIREBASE_CONFIG` に `upgradeUrl: "https://buy.stripe.com/..."`（3 の URL）を足す
+7. Actions の「Firebase 管理」→「Run workflow」で「決済の Webhook を反映（functions）」と「ルールを反映（firestore.rules）」を実行し、「Deploy to GitHub Pages」も実行する（以後 `main` の `functions/` を変えると自動で反映されます）
+
+同じ Stripe アカウントでほかの商品も売っている場合は、`production` の Variable に `STRIPE_PAYMENT_LINK`（Payment Link の ID。`plink_...`）を入れると、そのリンクからの支払いだけを有料版にします。
+
+本番の前に Stripe のテスト環境で試せます。テスト環境で 3・4 を行い、その URL と署名シークレットを入れて、テスト用カード（`4242 4242 4242 4242`）で支払います。確かめ終わったら本番の URL と署名シークレットに入れ替えて 7 をやり直します。
+
+`functions/` のテストは `cd functions && npm ci && npm test` で動きます。
+
 
 
 データは `trees/{ツリーID}` に1ツリー1ドキュメント（`name`・`owner`・`ownerEmail`・`members`・`json`）で保存され、`members` に入っているメールアドレスの人だけが読み書きできます（`firestore.rules`）。`users/{uid}` には自分用ツリーの ID と最後に開いたツリーを覚えています。
@@ -65,7 +91,7 @@ GitHub Pages が本番です。本番用の Firebase プロジェクトを1つ�
 | `FIREBASE_SERVICE_ACCOUNT`（管理用の鍵） | Environment **secret** | 管理者権限の鍵なので秘密。リポジトリには置かない |
 
 `production` 環境は「Deploy to GitHub Pages」と「Firebase 管理」の両方が使います。「Deployment branches and tags」を `main` だけにしておくと、ほかのブランチから本番の設定や鍵を使えなくなります。「Required reviewers」を付けると、ページの公開も含めて実行のたびに承認が必要になります。
-鍵が未登録のあいだは、push 時のルールの反映は飛ばします（失敗にはなりません）。鍵と `FIREBASE_CONFIG` のプロジェクトが違うときは、間違ったプロジェクトを触らないよう止まります。
+`STRIPE_WEBHOOK_SECRET`（Stripe で売るとき）もここに置きます。鍵が未登録のあいだは、push 時のルールの反映は飛ばします（失敗にはなりません）。鍵と `FIREBASE_CONFIG` のプロジェクトが違うときは、間違ったプロジェクトを触らないよう止まります。
 
 **Firebase コンソール（https://console.firebase.google.com）で**
 
