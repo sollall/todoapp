@@ -624,6 +624,7 @@ li.target>.row::after{
   function setReadOnly(v){
     if(readOnly === v) return;
     readOnly = v;
+    if(v){ clearTimeout(saveTimer); saveTimer = null; }   // まだ送っていない変更は送らない
     if(v && document.activeElement && document.activeElement.blur) document.activeElement.blur();
     if(v) closePicker();
     render(); renderPanel();
@@ -727,7 +728,19 @@ li.target>.row::after{
     const planCache = new Map();   // uid → 有料版か（共有画面のメンバー一覧に出す）
     const proOf = d => !!(d && d.until && typeof d.until.toMillis === 'function' && d.until.toMillis() > Date.now());
     const UPGRADE = DEMO ? '' : (FB.upgradeUrl || '');
-    RO = '閲覧のみ（共有中のツリーの編集は有料版の機能です）';
+    const RO_PRO = '閲覧のみ（共有中のツリーの編集は有料版の機能です）';
+    const RO_OFF = '閲覧のみ（オフラインのため。つながると編集できます）';
+    RO = RO_PRO;
+    // オフライン: ブラウザの判定に加え、Firestore から届くデータがキャッシュのまま（サーバーとつながっていない）状態が続いたらオフラインとみなす
+    let netOff = !navigator.onLine, cacheOff = false, cacheTimer = null;
+    const offline = () => netOff || cacheOff;
+    window.addEventListener('offline', () => { netOff = true; applyLock(); });
+    window.addEventListener('online', () => { netOff = false; applyLock(); });
+    function setFromCache(c){
+      clearTimeout(cacheTimer); cacheTimer = null;
+      if(!c){ if(cacheOff){ cacheOff = false; applyLock(); } return; }
+      if(!cacheOff) cacheTimer = setTimeout(() => { cacheTimer = null; cacheOff = true; applyLock(); }, 2500);
+    }
     if(DEMO){
       try{ const m = await import(new URL('demo-backend' + '.js', document.baseURI).href); fa = m.fa; ff = m.ff; demo = m.demo; auth = fa.getAuth(); fdb = {}; }
       catch(e){ setStatus('テストモードを始められませんでした（http または https で開いてください）'); return; }
@@ -799,6 +812,7 @@ li.target>.row::after{
 
     function detach(){
       if(unsub){ unsub(); unsub = null; }
+      clearTimeout(cacheTimer); cacheTimer = null; cacheOff = false;
       dbRef = null; setReadOnly(false); lastJson = null; remoteJson = null; treeId = null; meta = null;
       cloudSync = null;
     }
@@ -823,14 +837,27 @@ li.target>.row::after{
       state.members = list;
       return moved;   // 担当を付け替えた（保存が必要）
     }
-    // 共有中（メンバー2人以上）のツリーを編集できるのは有料版のユーザーだけ。無料版の人は閲覧のみ
+    // 共有中（メンバー2人以上）のツリーを編集できるのは有料版のユーザーだけ。無料版の人は閲覧のみ。
+    // 共有中のツリーは、オフラインのあいだも閲覧のみ（つながったときに、ほかの人の変更をまとめて上書きしてしまうため）
     function applyLock(){
       if(!meta || !user) return;
-      const lock = meta.members.length > 1 && !myPro;
-      if(lock === readOnly) return;
+      const shared = meta.members.length > 1;
+      const why = !shared ? '' : !myPro ? 'pro' : offline() ? 'off' : '';
+      const wasOff = readOnly && RO === RO_OFF;
+      RO = why === 'off' ? RO_OFF : RO_PRO;
+      const lock = !!why;
+      if(lock === readOnly){ if(lock && Date.now() >= noticeUntil) setStatus(RO); return; }
       setReadOnly(lock);
       if(lock) setStatus(RO);
-      else { setStatus(SHARED); if(lastJson !== JSON.stringify(state)) save(); }
+      else {
+        setStatus(SHARED);
+        // 閲覧のみのあいだに送らなかった変更は捨てて、クラウドの最新に合わせる
+        const json = typeof meta.json === 'string' ? meta.json : null;
+        if(json && json !== JSON.stringify(state)){
+          lastJson = null; applyRemote(json);
+          if(wasOff) notice('オフラインになる前に保存しきれなかった変更は取り消し、共有の最新の内容に合わせました');
+        }
+      }
       if(!$('#share').hidden) renderShare();
     }
     // ツリーを開く。開けなかったら false
@@ -865,8 +892,9 @@ li.target>.row::after{
       updateLabel(); setStatus(readOnly ? RO : SHARED);
       try{ localStorage.setItem('arbo-tree:' + u.uid, id); }catch(e){}
       ff.setDoc(userDoc(), {last: id}, {merge: true}).catch(() => {});
-      unsub = ff.onSnapshot(r, x => {
+      unsub = ff.onSnapshot(r, {includeMetadataChanges: true}, x => {
         if(treeId !== id) return;
+        setFromCache(!!x.metadata.fromCache);
         if(!x.exists()){ goPersonal('「' + treeName(meta) + '」を開けなくなりました（削除されたか、共有から外れました）'); return; }
         const before = JSON.stringify([meta.members, meta.names]);
         meta = x.data(); updateLabel(); if(!saveTimer && !saving && !readOnly && Date.now() >= noticeUntil) setStatus(SHARED);

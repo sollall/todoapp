@@ -96,7 +96,7 @@ function canWrite(db, path, before, after){
 /* ---------- Firestore ---------- */
 const rid = () => Array.from({length: 20}, () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 62)]).join('');
 class FieldPath { constructor(...segs){ this.segs = segs; } }
-const snapOf = (path, d) => ({id: path.split('/').pop(), exists: () => !!d, data: () => (d ? revive(d) : undefined), metadata: {hasPendingWrites: false}});
+const snapOf = (path, d) => ({id: path.split('/').pop(), exists: () => !!d, data: () => (d ? revive(d) : undefined), metadata: {hasPendingWrites: false, fromCache: false}});
 const applyValue = (cur, v) => {
   if(v && v.__op === 'union') return uniq([...(Array.isArray(cur) ? cur : []), ...v.items]);
   if(v && v.__op === 'remove') return (Array.isArray(cur) ? cur : []).filter(x => !v.items.includes(x));
@@ -164,7 +164,9 @@ export const ff = {
     });
   },
   async deleteDoc(ref){ write(ref.path, () => null); },
-  onSnapshot(ref, cb, err){
+  onSnapshot(ref, ...args){
+    if(args[0] && typeof args[0] === 'object') args.shift();   // {includeMetadataChanges} などの指定は無視する
+    const [cb, err] = args;
     const l = {path: ref.path, cb, err, last: undefined};
     listeners.add(l);
     setTimeout(() => { if(listeners.has(l)) notify(); }, 0);
