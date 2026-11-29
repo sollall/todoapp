@@ -5,10 +5,13 @@
 //   node admin.mjs set-plan <メールアドレス> <日数>   … 有料版にする（今から <日数> 日後まで）。0 なら有料版をやめる
 //   node admin.mjs show-plan <メールアドレス>         … 有料版の状態を表示する
 //   node admin.mjs authorize-domain <ドメイン>        … Google ログインを許可するドメインに追加する（例: sollall.github.io）
+//   node admin.mjs delete-user <メールアドレス>       … 退会の代行（本人がアプリから退会できないときの削除依頼に対応する）。
+//                                                     アプリの「退会」と同じく、その人がオーナーのツリーを削除し、ほかのツリーから外し、
+//                                                     users/{uid}・plans/{uid}・ログイン情報を削除する。元に戻せない
 import { readFileSync } from 'node:fs';
 import { initializeApp, applicationDefault } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { getFirestore, Timestamp, FieldPath, FieldValue } from 'firebase-admin/firestore';
 
 const [cmd, arg, arg2] = process.argv.slice(2);
 const app = initializeApp(process.env.FIRESTORE_EMULATOR_HOST ? {projectId: process.env.GCLOUD_PROJECT} : {credential: applicationDefault()});
@@ -59,6 +62,24 @@ if(cmd === 'set-plan'){
   const res = await fetch(url + '?updateMask=authorizedDomains', {method: 'PATCH', headers, body: JSON.stringify({authorizedDomains: [...domains, domain]})});
   if(!res.ok) fail('追加できませんでした: ' + res.status + ' ' + await res.text());
   console.log(domain + ' を Google ログインの承認済みドメインに追加しました');
+} else if(cmd === 'delete-user'){
+  const email = (arg || '').trim().toLowerCase();
+  const uid = await uidOf(email);
+  const db = getFirestore(app);
+  const trees = await db.collection('trees').where('members', 'array-contains', email).get();
+  let deleted = 0, left = 0;
+  for(const t of trees.docs){
+    if(t.get('owner') === uid){ await t.ref.delete(); deleted++; }
+    else {
+      await t.ref.update(new FieldPath('members'), FieldValue.arrayRemove(email),
+        new FieldPath('names', email), FieldValue.delete(), new FieldPath('uids', email), FieldValue.delete());
+      left++;
+    }
+  }
+  await db.recursiveDelete(db.doc('users/' + uid));
+  await db.doc('plans/' + uid).delete();
+  await getAuth(app).deleteUser(uid);
+  console.log(email + '（' + uid + '）を退会させました: オーナーのツリー ' + deleted + ' 件を削除、ほかのツリー ' + left + ' 件から外しました');
 } else {
-  fail('使い方: node admin.mjs set-plan <メール> <日数> | show-plan <メール> | authorize-domain <ドメイン>');
+  fail('使い方: node admin.mjs set-plan <メール> <日数> | show-plan <メール> | authorize-domain <ドメイン> | delete-user <メール>');
 }

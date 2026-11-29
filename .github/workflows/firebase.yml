@@ -20,8 +20,9 @@ on:
           - 有料版をやめる
           - 有料版の状態を見る
           - GitHub Pages のドメインでログインを許可
+          - 退会の代行（ユーザーとデータを削除）
       email:
-        description: '対象のメールアドレス（有料版の操作のとき）'
+        description: '対象のメールアドレス（有料版の操作・退会の代行のとき）'
         required: false
         type: string
       days:
@@ -105,6 +106,11 @@ jobs:
         if: env.HAS_KEY == '1' && env.ACTION == 'GitHub Pages のドメインでログインを許可'
         working-directory: scripts
         run: node admin.mjs authorize-domain "${GITHUB_REPOSITORY_OWNER,,}.github.io"
+
+      - name: 退会の代行
+        if: env.HAS_KEY == '1' && env.ACTION == '退会の代行（ユーザーとデータを削除）'
+        working-directory: scripts
+        run: node admin.mjs delete-user "$EMAIL"
 
       - name: 鍵を消す
         if: always()
