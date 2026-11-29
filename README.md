@@ -53,8 +53,17 @@ URL の最後に `?demo` を付けて開くと、Firebase を使わずに、ロ�
 
 ### GitHub Pages で使う（設定手順）
 
-公開ページを開発用の Firebase につなぐときは、開発用のプロジェクトを作って、その設定と鍵を下の手順で入れます（本番用とは別のプロジェクトにしておくと、検証で本番のデータを触らずに済みます）。
+GitHub Pages が本番です。本番用の Firebase プロジェクトを1つ作り、その設定を GitHub に入れます。開発・検証は、テストモード（`?demo`）と手元のエミュレーターで行います（本番の Firebase を触らずに済みます）。
 
+本番の設定は、Settings → Environments → **production** にまとめて置きます（設定と鍵は同じ本番用プロジェクトを指す組なので、同じ場所に置きます）。
+
+| 入れるもの | 種類 | 理由 |
+|---|---|---|
+| `FIREBASE_CONFIG`（`apiKey` など） | Environment **variable** | ブラウザに配られる公開情報なので、隠す必要がない |
+| `FIREBASE_SERVICE_ACCOUNT`（管理用の鍵） | Environment **secret** | 管理者権限の鍵なので秘密。リポジトリには置かない |
+
+`production` 環境は「Deploy to GitHub Pages」と「Firebase 管理」の両方が使います。「Deployment branches and tags」を `main` だけにしておくと、ほかのブランチから本番の設定や鍵を使えなくなります。「Required reviewers」を付けると、ページの公開も含めて実行のたびに承認が必要になります。
+鍵が未登録のあいだは、push 時のルールの反映は飛ばします（失敗にはなりません）。鍵と `FIREBASE_CONFIG` のプロジェクトが違うときは、間違ったプロジェクトを触らないよう止まります。
 
 **Firebase コンソール（https://console.firebase.google.com）で**
 
@@ -64,16 +73,17 @@ URL の最後に `?demo` を付けて開くと、Firebase を使わずに、ロ�
 4. 「プロジェクトの設定」→「全般」→「マイアプリ」でウェブアプリ（`</>`）を追加し、表示される `const firebaseConfig = { ... };` をコピーしておく
 5. 「プロジェクトの設定」→「サービス アカウント」→「新しい秘密鍵の生成」で鍵（JSON ファイル）をダウンロードする（**この鍵は秘密です。リポジトリにコミットしたり人に渡したりしないでください**）
 
-**GitHub のリポジトリの Settings → Secrets and variables → Actions で**
+**GitHub のリポジトリの Settings で**
 
-6. 「Variables」タブに `FIREBASE_CONFIG` を作り、4 でコピーした `const firebaseConfig = { ... };` をそのまま貼る（`{ ... }` の部分だけでも可。`upgradeUrl: "https://..."` を足すと購入ページへのボタンが出ます）
-7. 「Secrets」タブに `FIREBASE_SERVICE_ACCOUNT` を作り、5 の JSON ファイルの中身を全部貼る
+6. 「Environments」→「New environment」で `production` を作る（すでにあればそれを開く）。「Deployment branches and tags」は「Selected branches and tags」にして `main` だけを追加する
+7. その「Environment variables」に `FIREBASE_CONFIG` を作り、4 でコピーした `const firebaseConfig = { ... };` をそのまま貼る（`{ ... }` の部分だけでも可。`upgradeUrl: "https://..."` を足すと購入ページへのボタンが出ます）
+8. 同じ画面の「Environment secrets」に `FIREBASE_SERVICE_ACCOUNT` を作り、5 の JSON ファイルの中身を全部貼る
 
 **GitHub の Actions タブで**
 
-8. 「Firebase 管理」→「Run workflow」で「ルールを反映（firestore.rules）」を実行する（以後 `main` の `firestore.rules` を変えると自動で反映されます）
-9. 同じく「GitHub Pages のドメインでログインを許可」を実行する（`<owner>.github.io` を承認済みドメインに追加します。コンソールの Authentication →「設定」→「承認済みドメイン」から手で足しても同じです）
-10. 「Deploy to GitHub Pages」を実行する（`main` に push しても動きます）。公開されるページの `firebase-config.js` に 6 の設定が入ります
+9. 「Firebase 管理」→「Run workflow」で「ルールを反映（firestore.rules）」を実行する（以後 `main` の `firestore.rules` を変えると自動で反映されます）
+10. 同じく「GitHub Pages のドメインでログインを許可」を実行する（`<owner>.github.io` を承認済みドメインに追加します。コンソールの Authentication →「設定」→「承認済みドメイン」から手で足しても同じです）
+11. 「Deploy to GitHub Pages」を実行する（`main` に push しても動きます）。公開されるページの `firebase-config.js` に 7 の設定が入ります
 
 ローカル（`npm run dev`）で試すときは、`my_app/public/firebase-config.js` に同じ設定を書きます（`localhost` は最初から承認済みです）。
 
