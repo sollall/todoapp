@@ -4,7 +4,7 @@
 //
 //   node admin.mjs set-plan <メールアドレス> <日数>   … 有料版にする（今から <日数> 日後まで）。0 なら有料版をやめる
 //   node admin.mjs show-plan <メールアドレス>         … 有料版の状態を表示する
-//   node admin.mjs authorize-domain <ドメイン>        … Google ログインを許可するドメインに追加する（例: sollall.github.io）
+//   node admin.mjs authorize-domain <ドメイン>        … Google ログインを許可するドメインに追加する（独自ドメインなど。Firebase Hosting の既定のドメインは不要）
 import { readFileSync } from 'node:fs';
 import { initializeApp, applicationDefault } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
@@ -45,7 +45,7 @@ if(cmd === 'set-plan'){
   else console.log(arg + '（' + uid + '）: ' + (until.toMillis() > Date.now() ? '有料版（' + fmt(until) + ' まで）' : '無料版（' + fmt(until) + ' に期限切れ）'));
 } else if(cmd === 'authorize-domain'){
   const domain = (arg || '').trim().toLowerCase();
-  if(!/^[a-z0-9.-]+$/.test(domain)) fail('ドメインを指定してください（例: sollall.github.io）');
+  if(!/^[a-z0-9.-]+$/.test(domain)) fail('ドメインを指定してください（例: app.example.com）');
   const keyFile = process.env.GOOGLE_APPLICATION_CREDENTIALS;
   const projectId = keyFile ? JSON.parse(readFileSync(keyFile, 'utf8')).project_id : process.env.GCLOUD_PROJECT;
   if(!projectId) fail('プロジェクト ID が分かりません（GOOGLE_APPLICATION_CREDENTIALS を設定してください）');

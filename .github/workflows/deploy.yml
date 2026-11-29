@@ -1,5 +1,8 @@
-name: Deploy to GitHub Pages
+name: Deploy to Firebase Hosting
 
+# main をビルドして Firebase Hosting に公開する。設定は Settings → Environments → production に置く:
+#   - Secret   FIREBASE_SERVICE_ACCOUNT … 本番用 Firebase のサービスアカウントの鍵（JSON の中身）。公開先のプロジェクトもここから決まる
+#   - Variable FIREBASE_CONFIG          … 公開ページがつなぐ Firebase の設定
 on:
   push:
     branches: [main]
@@ -7,21 +10,15 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: hosting
   cancel-in-progress: false
 
 jobs:
-  build:
+  deploy:
     runs-on: ubuntu-latest
-    # 本番の Firebase の設定（FIREBASE_CONFIG）を production 環境の Variable から読む
     environment: production
-    defaults:
-      run:
-        working-directory: my_app
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,35 +26,46 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: my_app/package-lock.json
-      - run: npm ci
-      - run: npm run build
+
+      - name: サービスアカウントの鍵を用意する
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$SA" ]; then
+            echo "::error::FIREBASE_SERVICE_ACCOUNT がありません（Settings → Environments → production の Secret に入れてください）"; exit 1
+          fi
+          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          project="$(node -p "require('$RUNNER_TEMP/sa.json').project_id")"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/sa.json" >> "$GITHUB_ENV"
+          echo "PROJECT_ID=$project" >> "$GITHUB_ENV"
+          echo "公開先の Firebase プロジェクト: $project"
+
       # production 環境の Variables に FIREBASE_CONFIG（Firebase コンソールの firebaseConfig の { ... } 部分）があれば、
-      # 公開するページの firebase-config.js をその設定で置き換える
+      # 公開するページの firebase-config.js をその設定で置き換える（ビルドの前に public/ に書く）
       - name: Firebase の設定を入れる
         env:
           FIREBASE_CONFIG: ${{ vars.FIREBASE_CONFIG }}
         run: |
           cfg="$(printf '%s' "$FIREBASE_CONFIG" | sed -e 's/^[[:space:]]*const[[:space:]]*firebaseConfig[[:space:]]*=[[:space:]]*//' -e 's/;[[:space:]]*$//')"
           if [ -z "$cfg" ]; then
-            echo "FIREBASE_CONFIG が未設定なので、Firebase は使わない（この端末にだけ保存）"
+            echo "::warning::FIREBASE_CONFIG が未設定なので、ログインや共有のないページを公開します（この端末にだけ保存）"
             exit 0
           fi
           case "$cfg" in
             \{*\}) ;;
             *) echo "::error::FIREBASE_CONFIG は { で始まり } で終わる形で入れてください"; exit 1 ;;
           esac
-          printf '// GitHub Actions が Variables の FIREBASE_CONFIG から作ったファイル\nwindow.FIREBASE_CONFIG = %s;\n' "$cfg" > dist/firebase-config.js
-          node -e "global.window={}; require('./dist/firebase-config.js'); const c=window.FIREBASE_CONFIG; if(!c||!c.apiKey||!c.projectId){console.error('::error::FIREBASE_CONFIG に apiKey と projectId が必要です'); process.exit(1)} console.log('Firebase プロジェクト: '+c.projectId)"
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: my_app/dist
+          out=my_app/public/firebase-config.js
+          printf '// GitHub Actions が Variables の FIREBASE_CONFIG から作ったファイル\nwindow.FIREBASE_CONFIG = %s;\n' "$cfg" > "$out"
+          # 鍵のプロジェクトと違う設定のページを公開しないよう確かめる
+          OUT="$out" node -e "const window={}; new Function('window', require('fs').readFileSync(process.env.OUT,'utf8'))(window); const c=window.FIREBASE_CONFIG; if(!c||!c.apiKey||!c.projectId){console.error('::error::FIREBASE_CONFIG に apiKey と projectId が必要です'); process.exit(1)} if(c.projectId!==process.env.PROJECT_ID){console.error('::error::鍵のプロジェクト（'+process.env.PROJECT_ID+'）と FIREBASE_CONFIG のプロジェクト（'+c.projectId+'）が違います'); process.exit(1)} console.log('Firebase プロジェクト: '+c.projectId)"
 
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      # ビルドは firebase.json の predeploy（npm ci → npm run build）が行う
+      - name: Firebase Hosting に公開
+        run: |
+          npx --yes firebase-tools@15 deploy --only hosting --project "$PROJECT_ID" --non-interactive
+          echo "公開先: https://$PROJECT_ID.web.app / https://$PROJECT_ID.firebaseapp.com" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 鍵を消す
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sa.json"

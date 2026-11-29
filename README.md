@@ -46,26 +46,26 @@ Claude の Artifact として公開した場合は、共有された全員が同
 
 ### Firebase なしで試す（テストモード）
 
-URL の最後に `?demo` を付けて開くと、Firebase を使わずに、ログイン・共有・招待・有料版の動きをブラウザの中だけで試せます（公開ページなら `https://<owner>.github.io/todoapp/?demo`、手元なら `npm run dev` で開いた URL に `?demo`）。Firebase の設定は要りません。
+URL の最後に `?demo` を付けて開くと、Firebase を使わずに、ログイン・共有・招待・有料版の動きをブラウザの中だけで試せます（公開ページなら `https://<プロジェクトID>.web.app/?demo`、手元なら `npm run dev` で開いた URL に `?demo`）。Firebase の設定は要りません。
 
 - 右上の「ログイン」で好きなメールアドレスを入れるとそのユーザーになります。**別のタブで開くと別のユーザーでログインできる**ので、タブを2つ並べて招待する側・される側を試せます（変更はタブどうしですぐ伝わります）
 - 画面上部のバーの「有料版にする／無料版に戻す」で、いまのユーザーの有料版を切り替えられます
 - 「テストデータを消す」で最初からやり直せます。テストモードのデータは普段のデータとは別に、このブラウザだけに保存されます（ほかの端末やほかの人とはつながりません）
 - 読み書きの可否は `my_app/public/demo-backend.js` で `firestore.rules` と同じ決まりをまねしています。`firestore.rules` を変えたらこちらも合わせて変えてください（本物のルール自体の確認はエミュレーターか本物の Firebase で行います）
 
-### GitHub Pages で使う（設定手順）
+### Firebase Hosting で使う（設定手順）
 
-GitHub Pages が本番です。本番用の Firebase プロジェクトを1つ作り、その設定を GitHub に入れます。開発・検証は、テストモード（`?demo`）と手元のエミュレーターで行います（本番の Firebase を触らずに済みます）。
+Firebase Hosting が本番です（`https://<プロジェクトID>.web.app` と `https://<プロジェクトID>.firebaseapp.com` で公開されます）。本番用の Firebase プロジェクトを1つ作り、その設定を GitHub に入れます。開発・検証は、テストモード（`?demo`）と手元のエミュレーターで行います（本番の Firebase を触らずに済みます）。
 
 本番の設定は、Settings → Environments → **production** にまとめて置きます（設定と鍵は同じ本番用プロジェクトを指す組なので、同じ場所に置きます）。
 
 | 入れるもの | 種類 | 理由 |
 |---|---|---|
 | `FIREBASE_CONFIG`（`apiKey` など） | Environment **variable** | ブラウザに配られる公開情報なので、隠す必要がない |
-| `FIREBASE_SERVICE_ACCOUNT`（管理用の鍵） | Environment **secret** | 管理者権限の鍵なので秘密。リポジトリには置かない |
+| `FIREBASE_SERVICE_ACCOUNT`（管理用の鍵） | Environment **secret** | 管理者権限の鍵なので秘密。リポジトリには置かない。公開先のプロジェクトもこの鍵で決まる |
 
-`production` 環境は「Deploy to GitHub Pages」と「Firebase 管理」の両方が使います。「Deployment branches and tags」を `main` だけにしておくと、ほかのブランチから本番の設定や鍵を使えなくなります。「Required reviewers」を付けると、ページの公開も含めて実行のたびに承認が必要になります。
-鍵が未登録のあいだは、push 時のルールの反映は飛ばします（失敗にはなりません）。鍵と `FIREBASE_CONFIG` のプロジェクトが違うときは、間違ったプロジェクトを触らないよう止まります。
+`production` 環境は「Deploy to Firebase Hosting」と「Firebase 管理」の両方が使います。「Deployment branches and tags」を `main` だけにしておくと、ほかのブランチから本番の設定や鍵を使えなくなります。「Required reviewers」を付けると、ページの公開も含めて実行のたびに承認が必要になります。
+鍵が未登録のあいだは、push 時のルールの反映は飛ばします（失敗にはなりません）が、ページの公開は失敗します。鍵と `FIREBASE_CONFIG` のプロジェクトが違うときは、間違ったプロジェクトを触らないよう止まります。
 
 **Firebase コンソール（https://console.firebase.google.com）で**
 
@@ -84,8 +84,10 @@ GitHub Pages が本番です。本番用の Firebase プロジェクトを1つ�
 **GitHub の Actions タブで**
 
 9. 「Firebase 管理」→「Run workflow」で「ルールを反映（firestore.rules）」を実行する（以後 `main` の `firestore.rules` を変えると自動で反映されます）
-10. 同じく「GitHub Pages のドメインでログインを許可」を実行する（`<owner>.github.io` を承認済みドメインに追加します。コンソールの Authentication →「設定」→「承認済みドメイン」から手で足しても同じです）
-11. 「Deploy to GitHub Pages」を実行する（`main` に push しても動きます）。公開されるページの `firebase-config.js` に 7 の設定が入ります
+10. 「Deploy to Firebase Hosting」を実行する（`main` に push しても動きます）。公開されるページの `firebase-config.js` に 7 の設定が入り、実行結果の Summary に公開先の URL が出ます
+
+Firebase Hosting の既定のドメイン（`web.app`・`firebaseapp.com`）は最初から承認済みなので、ドメインの追加は要りません。独自ドメインを使うときは、Firebase コンソールの Hosting でドメインをつないだうえで、Authentication →「設定」→「承認済みドメイン」に足します（`scripts/admin.mjs authorize-domain <ドメイン>` でも可）。
+公開で権限のエラーになるときは、Google Cloud コンソールの IAM で、鍵のサービスアカウントに「Firebase Hosting 管理者」のロールを足してください。
 
 ローカル（`npm run dev`）で試すときは、`my_app/public/firebase-config.js` に同じ設定を書きます（`localhost` は最初から承認済みです）。
 
@@ -115,12 +117,12 @@ GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json node admin.mjs set-plan someone
 firebase emulators:start --only auth,firestore --project demo-arbo
 ```
 
-### Firebase Hosting で公開する（任意）
+### 手元から公開する（任意）
 
-GitHub Pages の代わりに Firebase Hosting でも公開できます（`firebase.json` にビルドと公開先を設定済み）。この場合、承認済みドメインの追加は不要です。
+Actions を使わず手元から公開することもできます（`firebase.json` にビルドと公開先を設定済み。`my_app/public/firebase-config.js` に本番の設定を書いてから実行します。その変更はコミットしないでください）。
 
 ```bash
-firebase deploy --only hosting
+firebase deploy --only hosting --project <プロジェクトID>
 ```
 
 ## 起動方法
@@ -138,10 +140,10 @@ npm run dev
 - `npm run build` - プロダクションビルド（`dist/` に出力）
 - `npm run preview` - ビルド後のプレビュー
 
-## 公開（GitHub Pages）
+## 公開（Firebase Hosting）
 
-`main` に push すると `.github/workflows/deploy.yml` がビルドして GitHub Pages に公開します（Actions タブから手動実行も可）。
-初回のみ、リポジトリの Settings → Pages → Build and deployment の Source を「GitHub Actions」にしてください。
+`main` に push すると `.github/workflows/deploy.yml` がビルドして Firebase Hosting に公開します（Actions タブから手動実行も可）。
+必要な設定は上の「Firebase Hosting で使う（設定手順）」の通りです。
 
 ## アプリとしてインストール（PWA）
 
@@ -153,7 +155,7 @@ npm run dev
 
 ## Microsoft Store への公開手順
 
-1. `main` に push して GitHub Pages に公開されたことを確認する
+1. `main` に push して Firebase Hosting に公開されたことを確認する
 2. https://www.pwabuilder.com に公開 URL を入れて診断し、「Package For Stores」→ Windows でパッケージを作る
 3. Partner Center（https://partner.microsoft.com/dashboard）で開発者登録（個人は無料）し、アプリ名を予約する
 4. 予約で表示される Package ID・Publisher などを PWABuilder に入れてパッケージを作り直し、`.msixbundle` を Partner Center にアップロードして審査に出す

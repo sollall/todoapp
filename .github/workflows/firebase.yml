@@ -2,7 +2,7 @@ name: Firebase 管理
 
 # 本番の Firebase を操作する。設定は Settings → Environments → production にまとめて置く:
 #   - Secret   FIREBASE_SERVICE_ACCOUNT … 本番用 Firebase のサービスアカウントの鍵（JSON の中身）
-#   - Variable FIREBASE_CONFIG          … 公開ページがつなぐ Firebase の設定（deploy.yml も使う）
+#   - Variable FIREBASE_CONFIG          … 公開ページがつなぐ Firebase の設定（deploy.yml も使う。鍵も deploy.yml が使う）
 # 鍵と FIREBASE_CONFIG のプロジェクトが違うときは、間違ったプロジェクトを触らないよう止まる
 on:
   push:
@@ -19,7 +19,6 @@ on:
           - 有料版にする
           - 有料版をやめる
           - 有料版の状態を見る
-          - GitHub Pages のドメインでログインを許可
       email:
         description: '対象のメールアドレス（有料版の操作のとき）'
         required: false
@@ -100,11 +99,6 @@ jobs:
         if: env.HAS_KEY == '1' && env.ACTION == '有料版の状態を見る'
         working-directory: scripts
         run: node admin.mjs show-plan "$EMAIL"
-
-      - name: GitHub Pages のドメインでログインを許可
-        if: env.HAS_KEY == '1' && env.ACTION == 'GitHub Pages のドメインでログインを許可'
-        working-directory: scripts
-        run: node admin.mjs authorize-domain "${GITHUB_REPOSITORY_OWNER,,}.github.io"
 
       - name: 鍵を消す
         if: always()
