@@ -17,6 +17,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # 本番の Firebase の設定（FIREBASE_CONFIG）を production 環境の Variable から読む
+    environment: production
     defaults:
       run:
         working-directory: my_app
@@ -29,7 +31,7 @@ jobs:
           cache-dependency-path: my_app/package-lock.json
       - run: npm ci
       - run: npm run build
-      # リポジトリの Variables に FIREBASE_CONFIG（Firebase コンソールの firebaseConfig の { ... } 部分）があれば、
+      # production 環境の Variables に FIREBASE_CONFIG（Firebase コンソールの firebaseConfig の { ... } 部分）があれば、
       # 公開するページの firebase-config.js をその設定で置き換える
       - name: Firebase の設定を入れる
         env:
