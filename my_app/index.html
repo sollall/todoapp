@@ -327,7 +327,6 @@ li.target>.row::after{
 .g-hol input[type=checkbox]{accent-color:var(--ink)}
 .g-hol label{display:inline-flex; align-items:center; gap:6px}
 .g-hol .btn-ghost,.g-mem .btn-ghost{font-size:.8rem; padding:2px 10px}
-.g-mem form[hidden],.g-memhint[hidden]{display:none}
 .g-chips{display:inline-flex; flex-wrap:wrap; gap:6px}
 .g-chip{display:inline-flex; align-items:center; gap:4px; border:1px solid var(--line); border-radius:999px; padding:1px 4px 1px 10px; color:var(--ink); background:var(--bg); font-variant-numeric:tabular-nums}
 .g-chip button{border:0; background:none; color:var(--muted); font:inherit; cursor:pointer; padding:0 5px; border-radius:50%}
@@ -351,6 +350,12 @@ li.target>.row::after{
   .meter{padding:0 0 4px 0}
   .root-pct{font-size:1.5rem}
 }
+/* 閲覧のみ（共有中のツリーを無料版で開いたときなど）: 編集のためのボタンや入力欄を出さない */
+.ro [data-act=add],.ro [data-act=del],.ro [data-act=deps],.ro #addRoot,.ro .p-compose,.ro #gOffForm,.ro [data-mem],.ro [data-off],.ro .empty-hint{display:none!important}
+.ro input:disabled,.ro select:disabled{cursor:default}
+.ro select.kind:disabled{background-image:none; padding-right:6px; opacity:1}
+.ro select.who:disabled,#pWho:disabled{-webkit-appearance:none; appearance:none; border-color:transparent; opacity:1}
+.ro input.chk:disabled,.ro input.range:disabled{opacity:.75}
 @media (prefers-reduced-motion:reduce){*{transition:none!important; animation:none!important}}
 </style>
 </head>
@@ -410,11 +415,7 @@ li.target>.row::after{
     <div class="g-mem">
       <span>メンバー</span>
       <span class="g-chips" id="gMemList"></span>
-      <form id="gMemForm">
-        <input type="text" id="gMemName" placeholder="名前" maxlength="20" aria-label="追加するメンバーの名前" required>
-        <button class="btn-ghost">追加</button>
-      </form>
-      <span class="g-memhint" id="gMemHint" hidden>「共有」で招待した人が担当者の候補になります</span>
+      <span class="g-memhint" id="gMemHint"></span>
     </div>
     <div class="g-hol">
       <span>休みの期間</span>
@@ -617,8 +618,25 @@ li.target>.row::after{
   // Firebase の共有ツリーを開いているあいだ、担当者の候補を共有メンバーに合わせる関数（initFirebase が入れる）
   let cloudSync = null;
   let SHARED = 'チームで共有中';
-  let RO = '閲覧のみ（変更はこの端末だけ）';
+  let RO = '閲覧のみ';
   const setStatus = t => { $('#status').textContent = t; };
+  // 閲覧のみの切り替え。閲覧のみのあいだは画面でも編集できないようにする（lockUI）
+  function setReadOnly(v){
+    if(readOnly === v) return;
+    readOnly = v;
+    if(v){ clearTimeout(saveTimer); saveTimer = null; }   // まだ送っていない変更は送らない
+    if(v && document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    if(v) closePicker();
+    render(); renderPanel();
+  }
+  function lockUI(){
+    document.body.classList.toggle('ro', readOnly);
+    ['#gStart', '#gSkipWe', '#pWho'].forEach(q => { $(q).disabled = readOnly; });
+    if(!readOnly) return;
+    document.querySelectorAll('#forest input, #forest select, #gGrid input, #gGrid select').forEach(x => {
+      if(x.type === 'text' || x.type === 'number') x.readOnly = true; else x.disabled = true;
+    });
+  }
   function save(){
     try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(e){}
     if(!dbRef){ setStatus('この端末に保存'); return; }
@@ -636,7 +654,7 @@ li.target>.row::after{
     try{ await dbRef.set({json, updatedAt: Date.now()}); lastJson = json; setStatus(SHARED); }
     catch(e){
       const big = new Blob([json]).size > maxBytes;
-      if(e && (e.code === 'invalid_argument' || e.code === 'permission-denied') && !big){ readOnly = true; setStatus(RO); }
+      if(e && (e.code === 'invalid_argument' || e.code === 'permission-denied') && !big){ setReadOnly(true); setStatus(RO); }
       else setStatus(big ? 'データが大きすぎて共有に保存できません（この端末には保存済み）' : '共有に保存できませんでした（この端末には保存済み）');
     }
     saving = false;
@@ -645,7 +663,7 @@ li.target>.row::after{
   // 文字の入力中に画面を作り直すとカーソルが飛ぶので、ほかの人の変更は入力欄を離れてから反映する
   const editing = () => {
     const a = document.activeElement;
-    return !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|number|search|)$/.test(a.type)));
+    return !!a && !a.readOnly && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|number|search|)$/.test(a.type)));
   };
   function applyRemote(json){
     if(json === lastJson) return;
@@ -672,7 +690,7 @@ li.target>.row::after{
       if(!db){ setStatus('この端末に保存'); return; }
       const ref = db.doc('team/tree');
       const snap = await ref.get();
-      if(user && await user.can('data.write') === false) readOnly = true;
+      if(user && await user.can('data.write') === false) setReadOnly(true);
       dbRef = ref;
       if(snap.exists){
         const d = snap.data();
@@ -710,7 +728,33 @@ li.target>.row::after{
     const planCache = new Map();   // uid → 有料版か（共有画面のメンバー一覧に出す）
     const proOf = d => !!(d && d.until && typeof d.until.toMillis === 'function' && d.until.toMillis() > Date.now());
     const UPGRADE = DEMO ? '' : (FB.upgradeUrl || '');
-    RO = '閲覧のみ（共有中のツリーの編集は有料版の機能です。変更はこの端末だけ）';
+    const RO_PRO = '閲覧のみ（共有中のツリーの編集は有料版の機能です）';
+    const RO_OFF = '閲覧のみ（オフラインのため。つながると編集できます）';
+    RO = RO_PRO;
+    // オフライン: ブラウザの判定に加え、Firestore から届くデータがキャッシュのまま（サーバーとつながっていない）状態が続いたらオフラインとみなす
+    let netOff = !navigator.onLine, cacheOff = false, cacheTimer = null, droppedEdit = false;
+    const offline = () => netOff || cacheOff;
+    // つながった直後は手元のデータが古いままのことがあるので、サーバーから最新を取れてから編集できるように戻す
+    let onTreeSnap = null, recheckTimer = null;
+    async function recheck(){
+      clearTimeout(recheckTimer); recheckTimer = null;
+      if(!navigator.onLine) return;
+      const id = treeId;
+      if(!id || !meta || meta.members.length <= 1){ netOff = false; applyLock(); return; }
+      try{
+        const x = await ff.getDocFromServer(ff.doc(fdb, 'trees', id));
+        if(!navigator.onLine) return;
+        netOff = false;
+        if(treeId === id && onTreeSnap) onTreeSnap(x); else applyLock();
+      }catch(e){ if(navigator.onLine) recheckTimer = setTimeout(recheck, 4000); }
+    }
+    window.addEventListener('offline', () => { clearTimeout(recheckTimer); recheckTimer = null; netOff = true; applyLock(); });
+    window.addEventListener('online', recheck);
+    function setFromCache(c){
+      clearTimeout(cacheTimer); cacheTimer = null;
+      if(!c){ if(cacheOff){ cacheOff = false; applyLock(); } return; }
+      if(!cacheOff) cacheTimer = setTimeout(() => { cacheTimer = null; cacheOff = true; applyLock(); }, 2500);
+    }
     if(DEMO){
       try{ const m = await import(new URL('demo-backend' + '.js', document.baseURI).href); fa = m.fa; ff = m.ff; demo = m.demo; auth = fa.getAuth(); fdb = {}; }
       catch(e){ setStatus('テストモードを始められませんでした（http または https で開いてください）'); return; }
@@ -782,7 +826,8 @@ li.target>.row::after{
 
     function detach(){
       if(unsub){ unsub(); unsub = null; }
-      dbRef = null; readOnly = false; lastJson = null; remoteJson = null; treeId = null; meta = null;
+      clearTimeout(cacheTimer); cacheTimer = null; cacheOff = false; onTreeSnap = null; droppedEdit = false;
+      dbRef = null; setReadOnly(false); lastJson = null; remoteJson = null; treeId = null; meta = null;
       cloudSync = null;
     }
     // 担当者の候補 = 共有メンバー（id はメールアドレス、名前は各自の Google アカウントの表示名）
@@ -806,14 +851,27 @@ li.target>.row::after{
       state.members = list;
       return moved;   // 担当を付け替えた（保存が必要）
     }
-    // 共有中（メンバー2人以上）のツリーを編集できるのは有料版のユーザーだけ。無料版の人は閲覧のみ
+    // 共有中（メンバー2人以上）のツリーを編集できるのは有料版のユーザーだけ。無料版の人は閲覧のみ。
+    // 共有中のツリーは、オフラインのあいだも閲覧のみ（つながったときに、ほかの人の変更をまとめて上書きしてしまうため）
     function applyLock(){
       if(!meta || !user) return;
-      const lock = meta.members.length > 1 && !myPro;
-      if(lock === readOnly) return;
-      readOnly = lock;
+      const shared = meta.members.length > 1;
+      const why = !shared ? '' : !myPro ? 'pro' : offline() ? 'off' : '';
+      const wasOff = readOnly && RO === RO_OFF;
+      RO = why === 'off' ? RO_OFF : RO_PRO;
+      const lock = !!why;
+      if(lock === readOnly){ if(lock && Date.now() >= noticeUntil) setStatus(RO); return; }
+      if(lock) droppedEdit = why === 'off' && !!saveTimer;   // まだ送っていない変更があった
+      setReadOnly(lock);
       if(lock) setStatus(RO);
-      else { setStatus(SHARED); if(lastJson !== JSON.stringify(state)) save(); }
+      else {
+        setStatus(SHARED);
+        // 閲覧のみのあいだに送らなかった変更は捨てて、クラウドの最新に合わせる
+        const json = typeof meta.json === 'string' ? meta.json : null;
+        if(json && json !== JSON.stringify(state)){ lastJson = null; applyRemote(json); }
+        if(wasOff && droppedEdit) notice('オフラインになる前に保存しきれなかった変更は取り消し、共有の最新の内容に合わせました');
+        droppedEdit = false;
+      }
       if(!$('#share').hidden) renderShare();
     }
     // ツリーを開く。開けなかったら false
@@ -848,17 +906,19 @@ li.target>.row::after{
       updateLabel(); setStatus(readOnly ? RO : SHARED);
       try{ localStorage.setItem('arbo-tree:' + u.uid, id); }catch(e){}
       ff.setDoc(userDoc(), {last: id}, {merge: true}).catch(() => {});
-      unsub = ff.onSnapshot(r, x => {
+      onTreeSnap = x => {
         if(treeId !== id) return;
         if(!x.exists()){ goPersonal('「' + treeName(meta) + '」を開けなくなりました（削除されたか、共有から外れました）'); return; }
         const before = JSON.stringify([meta.members, meta.names]);
         meta = x.data(); updateLabel(); if(!saveTimer && !saving && !readOnly && Date.now() >= noticeUntil) setStatus(SHARED);
+        setFromCache(!!x.metadata.fromCache);
         applyLock();
         if(!$('#share').hidden) renderShare();
         const json = typeof meta.json === 'string' ? meta.json : null;
         if(!x.metadata.hasPendingWrites && json && json !== lastJson) applyRemote(json);
         else if(before !== JSON.stringify([meta.members, meta.names])){ const moved = syncMembers(); render(); if(moved && !readOnly) save(); }   // メンバーだけ変わった
-      }, e => {
+      };
+      unsub = ff.onSnapshot(r, {includeMetadataChanges: true}, onTreeSnap, e => {
         if(treeId !== id) return;
         if(e && e.code === 'permission-denied' && id !== personalId) goPersonal('「' + treeName(meta) + '」を開けなくなりました（削除されたか、共有から外れました）');
         else setStatus('クラウドと同期できません（この端末には保存済み）');
@@ -1192,6 +1252,7 @@ li.target>.row::after{
     state.roots.forEach(r => forest.appendChild(renderRoot(r)));
     update();
     renderGantt();
+    lockUI();
     if(focusId){
       const i = forest.querySelector('[data-id="'+focusId+'"] input.title');
       if(i) i.focus();
@@ -1463,7 +1524,7 @@ li.target>.row::after{
   }
   function record(){
     const ta = $('#pText'), txt = ta.value.trim();
-    if(!txt || !selId || aiBusy) return;
+    if(!txt || !selId || aiBusy || readOnly) return;
     ta.value = '';
     addLog(selId, 'me', txt);
   }
@@ -1494,6 +1555,7 @@ li.target>.row::after{
   }
   function setBusy(b){ aiBusy = b; $('#pAsk').disabled = b; $('#pSend').disabled = b; }
   async function askAI(){
+    if(readOnly) return;
     if(!sample || aiBusy || !selId) return;
     const id = selId, ta = $('#pText'), txt = ta.value.trim();
     if(txt){ ta.value = ''; addLog(id, 'me', txt); }
@@ -1721,7 +1783,7 @@ li.target>.row::after{
     $('#gStart').value = state.gantt.start; $('#gSkipWe').checked = !!state.gantt.skipWe;
     const mchips = $('#gMemList'); mchips.textContent = '';
     const managed = !!cloudSync;   // 共有ツリーでは、担当者の候補は「共有」のメンバーで決まる
-    $('#gMemForm').hidden = managed; $('#gMemHint').hidden = !managed;
+    $('#gMemHint').textContent = managed ? '「共有」で招待した人が担当者の候補になります' : 'ログインして「共有」で招待した人が担当者の候補になります';
     ms.forEach(m => {
       const c = el('span','g-chip',{text:memberName(m)});
       if(managed) c.title = m.id;
@@ -1739,7 +1801,7 @@ li.target>.row::after{
     $('#gNote').textContent = '所要日数と前提（ツリー側の ⇠）から日程を自動で引きます。バーの塗りは現在の進捗、赤枠は予定を過ぎた未完了の項目です。'
       + (P.hasOff ? '斜線の日は休みで、所要日数に数えず飛ばして日程を引きます。' : '')
       + (ms.length > 1 ? '同じ人のタスクは1つずつ順番に、別の人どうしは並行に進めます。担当が「自動」のタスクは、いちばん早く手が空く人に割り当てます（バーの右に担当を表示）。'
-        : 'タスクは1つずつ順番に進める前提です。メンバーを追加すると、別の人どうしは並行に進める日程になります。');
+        : 'タスクは1つずつ順番に進める前提です。「共有」でメンバーを招待すると、別の人どうしは並行に進める日程になります。');
     const rows = [];
     const walk = (n, depth) => {
       const ls = leavesOf(n);
@@ -1847,21 +1909,15 @@ li.target>.row::after{
     $('#layout').hidden = ganttOn; $('#ganttView').hidden = !ganttOn; $('#addRoot').hidden = ganttOn;
     $('#viewBtn').textContent = ganttOn ? 'ツリーに戻る' : 'ガントチャート';
     if(ganttOn) renderGantt(); else update();
+    lockUI();
   });
   $('#pWho').addEventListener('change', e => {
-    const f = selId ? find(selId) : null; if(!f) return;
+    const f = selId ? find(selId) : null; if(!f || readOnly) return;
     const t = e.target; t.blur(); setWho(f.node, t.value); if(ganttOn) renderGantt(); t.focus();
   });
-  $('#gStart').addEventListener('change', e => { if(parseD(e.target.value) === null) return; state.gantt.start = e.target.value; save(); renderGantt(); });
-  $('#gMemForm').addEventListener('submit', e => {
-    e.preventDefault();
-    const name = $('#gMemName').value.trim(); if(!name || cloudSync) return;
-    state.members = [...members(), {id:uid(), name}];
-    e.target.reset();
-    save(); render();
-  });
+  $('#gStart').addEventListener('change', e => { if(readOnly || parseD(e.target.value) === null) return; state.gantt.start = e.target.value; save(); renderGantt(); });
   $('#gMemList').addEventListener('click', e => {
-    const b = e.target.closest('[data-mem]'); if(!b || cloudSync) return;
+    const b = e.target.closest('[data-mem]'); if(!b || cloudSync || readOnly) return;
     const id = b.getAttribute('data-mem'), m = memberOf(id); if(!m) return;
     undoSnap = clone(state);
     state.members = members().filter(x => x.id !== id);
@@ -1870,9 +1926,10 @@ li.target>.row::after{
     save(); render();
     toast('「' + memberName(m) + '」をメンバーから外しました（担当していたタスクは自動に戻ります）');
   });
-  $('#gSkipWe').addEventListener('change', e => { state.gantt.skipWe = e.target.checked; save(); renderGantt(); });
+  $('#gSkipWe').addEventListener('change', e => { if(readOnly) return; state.gantt.skipWe = e.target.checked; save(); renderGantt(); });
   $('#gOffForm').addEventListener('submit', e => {
     e.preventDefault();
+    if(readOnly) return;
     let from = $('#gOffFrom').value, to = $('#gOffTo').value || from;
     if(parseD(from) === null || parseD(to) === null) return;
     if(to < from) [from, to] = [to, from];
@@ -1884,12 +1941,13 @@ li.target>.row::after{
     save(); renderGantt();
   });
   $('#gOffList').addEventListener('click', e => {
-    const b = e.target.closest('[data-off]'); if(!b) return;
+    const b = e.target.closest('[data-off]'); if(!b || readOnly) return;
     state.gantt.offs.splice(Number(b.getAttribute('data-off')), 1);
     if(!state.gantt.offs.length) delete state.gantt.offs;
     save(); renderGantt();
   });
   $('#gGrid').addEventListener('change', e => {
+    if(readOnly) return;
     const wid = e.target.getAttribute('data-gwho');
     if(wid){
       const f = find(wid); if(!f) return;
@@ -1913,7 +1971,7 @@ li.target>.row::after{
     toastTimer = setTimeout(() => { $('#toast').hidden = true; undoSnap = null; }, 6000);
   }
   $('#undo').addEventListener('click', () => {
-    if(!undoSnap) return;
+    if(!undoSnap || readOnly) return;
     state = undoSnap; undoSnap = null; $('#toast').hidden = true;
     render(); save();
   });
@@ -1922,6 +1980,7 @@ li.target>.row::after{
   const idOf = e => { const h = e.closest('[data-id]'); return h ? h.getAttribute('data-id') : null; };
 
   $('#addRoot').addEventListener('click', () => {
+    if(readOnly) return;
     const r = {id:uid(), title:'', type:'and', children:[]};
     state.roots.push(r);
     render(r.id); save();
@@ -1943,6 +2002,7 @@ li.target>.row::after{
     const id = idOf(btn); if(!id) return;
     const f = find(id); if(!f) return;
     const n = f.node;
+    if(readOnly && act !== 'collapse' && act !== 'chat') return;
     if(act === 'collapse'){ n.collapsed = !n.collapsed; render(); save(); }
     else if(act === 'deps'){ openPicker(id); }
     else if(act === 'chat'){ select(id); }
@@ -1970,6 +2030,7 @@ li.target>.row::after{
   });
 
   forest.addEventListener('input', e => {
+    if(readOnly) return;
     const t = e.target, role = t.getAttribute('data-role');
     const id = idOf(t); if(!id) return;
     const f = find(id); if(!f) return;
@@ -1978,6 +2039,7 @@ li.target>.row::after{
     else if(role === 'target' || role === 'k' || role === 'w'){ f.node[role] = t.value; update(); save(); }
   });
   forest.addEventListener('change', e => {
+    if(readOnly) return;
     const t = e.target, role = t.getAttribute('data-role');
     if(role === 'who'){
       const fw = find(idOf(t)); if(!fw) return;
@@ -2004,7 +2066,7 @@ li.target>.row::after{
   });
   forest.addEventListener('keydown', e => {
     const t = e.target;
-    if(t.getAttribute('data-role') !== 'title' || e.key !== 'Enter' || e.isComposing) return;
+    if(readOnly || t.getAttribute('data-role') !== 'title' || e.key !== 'Enter' || e.isComposing) return;
     e.preventDefault();
     const f = find(idOf(t)); if(!f) return;
     // Enterで同じ階層に兄弟タスクを追加（根ではサブタスクを追加）
