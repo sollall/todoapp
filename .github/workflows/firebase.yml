@@ -3,6 +3,11 @@ name: Firebase 管理
 # 本番の Firebase を操作する。設定は Settings → Environments → production にまとめて置く:
 #   - Secret   FIREBASE_SERVICE_ACCOUNT … 本番用 Firebase のサービスアカウントの鍵（JSON の中身）
 #   - Variable FIREBASE_CONFIG          … 公開ページがつなぐ Firebase の設定（deploy.yml も使う）
+#   決済の関数（functions/）を反映するときだけ、さらに:
+#   - Secret   STRIPE_SECRET_KEY        … Stripe のシークレットキー（sk_live_… / テスト中は sk_test_…）
+#   - Secret   STRIPE_WEBHOOK_SECRET    … Stripe の Webhook の署名シークレット（whsec_…）
+#   - Variable STRIPE_PRICE_ID          … 有料版の価格の ID（price_…）
+#   - Variable APP_URL                  … アプリの URL（例: https://sollall.github.io/todoapp/）
 # 鍵と FIREBASE_CONFIG のプロジェクトが違うときは、間違ったプロジェクトを触らないよう止まる
 on:
   push:
@@ -16,6 +21,7 @@ on:
         type: choice
         options:
           - ルールを反映（firestore.rules）
+          - 決済の関数を反映（functions）
           - 有料版にする
           - 有料版をやめる
           - 有料版の状態を見る
@@ -81,8 +87,28 @@ jobs:
         if: env.HAS_KEY == '1' && env.ACTION == 'ルールを反映（firestore.rules）'
         run: npx --yes firebase-tools@15 deploy --only firestore:rules --project "$PROJECT_ID" --non-interactive
 
+      # Stripe のキーを Secret Manager に入れ、functions/ を Cloud Functions に反映する（Blaze プランが必要）
+      - name: 決済の関数を反映
+        if: env.HAS_KEY == '1' && env.ACTION == '決済の関数を反映（functions）'
+        env:
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          STRIPE_PRICE_ID: ${{ vars.STRIPE_PRICE_ID }}
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          for v in STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET STRIPE_PRICE_ID APP_URL; do
+            if [ -z "${!v}" ]; then echo "::error::$v がありません（Settings → Environments → production に入れてください）"; exit 1; fi
+          done
+          case "$APP_URL" in https://*) ;; *) echo "::error::APP_URL は https:// で始めてください"; exit 1;; esac
+          (cd functions && npm ci)
+          printf 'STRIPE_PRICE_ID=%s\nAPP_URL=%s\n' "$STRIPE_PRICE_ID" "$APP_URL" > functions/.env
+          printf '%s' "$STRIPE_SECRET_KEY" | npx --yes firebase-tools@15 functions:secrets:set STRIPE_SECRET_KEY --data-file - --project "$PROJECT_ID" --non-interactive --force
+          printf '%s' "$STRIPE_WEBHOOK_SECRET" | npx --yes firebase-tools@15 functions:secrets:set STRIPE_WEBHOOK_SECRET --data-file - --project "$PROJECT_ID" --non-interactive --force
+          npx --yes firebase-tools@15 deploy --only functions --project "$PROJECT_ID" --non-interactive --force
+          echo "Webhook の URL: https://asia-northeast1-$PROJECT_ID.cloudfunctions.net/stripeWebhook"
+
       - name: 管理スクリプトを用意
-        if: env.HAS_KEY == '1' && env.ACTION != 'ルールを反映（firestore.rules）'
+        if: env.HAS_KEY == '1' && env.ACTION != 'ルールを反映（firestore.rules）' && env.ACTION != '決済の関数を反映（functions）'
         working-directory: scripts
         run: npm ci
 

@@ -8,6 +8,9 @@ window.FIREBASE_CONFIG = {
   storageBucket: '',
   messagingSenderId: '',
   appId: '',
-  // 有料版の購入ページの URL（あれば共有画面に「有料版について」ボタンを出す）
+  // 有料版の説明ページの URL（あれば共有画面に「有料版について」ボタンを出す）
   upgradeUrl: '',
+  // true にすると共有画面に「有料版にする」（Stripe Checkout）と「お支払い・解約の管理」を出す（functions/ を反映してから）
+  billing: false,
+  functionsRegion: 'asia-northeast1',
 };

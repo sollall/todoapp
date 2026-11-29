@@ -38,8 +38,46 @@ Claude の Artifact として公開した場合は、共有された全員が同
 - 共有画面のメンバー一覧に、各メンバーが「有料版・編集できます」「無料版・閲覧のみ」「まだ開いていません」（まだ一度もそのツリーを開いていない人）のどれかを表示します
 - `firebase-config.js` に `upgradeUrl`（購入ページの URL）を書くと、無料版の人の共有画面に「有料版について」ボタンが出ます
 
-有料版の付け外しは Actions の「Firebase 管理」（「有料版にする」「有料版をやめる」）からできます。手動でやるときは、Firebase コンソールの Firestore で `plans` コレクションにそのユーザーの UID（Authentication の画面で確認）を ID にしたドキュメントを作り、`until` フィールドをタイムスタンプ型で期限の日時にします。
-決済と連動させる場合は、Stripe などの Webhook を受けた Cloud Functions（Blaze プランが必要）から Admin SDK で `plans/{uid}.until` を更新します。
+有料版は Stripe のサブスクリプションで売ります（下の「Stripe で有料版を売る」）。払うと Webhook で `plans/{uid}.until` が自動で更新され、解約や支払いの失敗も自動で反映されます。
+Stripe を通さずに付け外しする（招待した人に無料で使ってもらうなど）ときは、Actions の「Firebase 管理」（「有料版にする」「有料版をやめる」）からできます。ただし Stripe で契約している人は、次に Stripe から通知が来たときに Stripe の状態で上書きされます。手動でやるときは、Firebase コンソールの Firestore で `plans` コレクションにそのユーザーの UID（Authentication の画面で確認）を ID にしたドキュメントを作り、`until` フィールドをタイムスタンプ型で期限の日時にします。
+
+### Stripe で有料版を売る
+`functions/` の Cloud Functions（東京リージョン `asia-northeast1`）が Stripe とつなぎます。Cloud Functions を使うので、Firebase を **Blaze プラン**（従量課金）にする必要があります。
+
+| 関数 | 呼ぶ側 | すること |
+|---|---|---|
+| `createCheckoutSession` | アプリの「有料版にする」 | Stripe Checkout（購入ページ）を開く。すでに契約中ならポータルを開く |
+| `createPortalSession` | アプリの「お支払い・解約の管理」 | カスタマーポータル（カードの変更・解約・領収書）を開く |
+| `stripeWebhook` | Stripe | サブスクリプションが変わるたびに、Stripe からいまの状態を読み直して `plans/{uid}` を更新する |
+
+有料版の期限（`until`）の決まり方（`functions/plan.js`）:
+- 支払い済み（active・trialing）… 今の請求期間の終わり + 2日
+- 支払いに失敗して再試行中（past_due）… その期間の始まり + 3日（Stripe の再試行が尽きて解約になれば、すぐ無料版）
+- 解約・未払いなど … すぐ無料版。期間の終わりで解約する設定なら、期間の終わりまでは有料版のまま
+
+Stripe の顧客 ID は `customers/{uid}` に置きます（アプリからは読めません）。`plans/{uid}` には `until`・`via: 'stripe'`・`updatedAt` だけを書きます。
+
+**Stripe のダッシュボード（https://dashboard.stripe.com）で**（最初は「テストモード」で試す）
+1. 「商品カタログ」で有料版の商品と、継続（月額など）の価格を作り、価格の ID（`price_…`）を控える
+2. 「設定」→「Billing」→「カスタマーポータル」で、解約・カードの変更・請求書の表示を有効にして保存する
+3. 「開発者」→「Webhook」→「エンドポイントを追加」で、URL を `https://asia-northeast1-<プロジェクトID>.cloudfunctions.net/stripeWebhook` にし、次のイベントを選ぶ。作ったら署名シークレット（`whsec_…`）を控える
+   `checkout.session.completed` `customer.subscription.created` `customer.subscription.updated` `customer.subscription.deleted` `customer.subscription.paused` `customer.subscription.resumed` `invoice.paid` `invoice.payment_failed`
+4. 「開発者」→「API キー」でシークレットキー（`sk_test_…`、本番は `sk_live_…`）を控える
+
+**Firebase コンソールで**
+5. 「使用量と請求額」→ Blaze プランにアップグレードする（予算アラートも設定しておく）
+6. Google Cloud コンソールの IAM で、`FIREBASE_SERVICE_ACCOUNT` のサービスアカウントに「Cloud Functions 管理者」「Secret Manager 管理者」「サービス アカウント ユーザー」「Cloud Build 編集者」「Artifact Registry 管理者」のロールを足す（関数の反映に必要）
+
+**GitHub の Settings → Environments → production で**
+7. Secrets に `STRIPE_SECRET_KEY`（4）と `STRIPE_WEBHOOK_SECRET`（3）、Variables に `STRIPE_PRICE_ID`（1）と `APP_URL`（公開ページの URL。例: `https://sollall.github.io/todoapp/`）を入れる
+8. `FIREBASE_CONFIG` に `billing: true` を足す（共有画面に「有料版にする」「お支払い・解約の管理」が出ます）
+
+**GitHub の Actions タブで**
+9. 「Firebase 管理」→「決済の関数を反映（functions）」を実行する（キーを Secret Manager に入れて関数を反映します）。続けて「ルールを反映」と「Deploy to GitHub Pages」も実行する
+10. Stripe のテストモードのまま、アプリの共有画面の「有料版にする」から、テスト用のカード `4242 4242 4242 4242` で払ってみる。戻ってきて数秒で「有料版・編集できます」になればつながっています。「お支払い・解約の管理」から解約して、期間の終わりに無料版に戻ることも確かめる
+11. 本番では Stripe を本番モードに切り替え、1・3・4 を本番モードで作り直して 7 を入れ替え、9 をもう一度実行する
+
+関数のテストは `cd functions && npm ci && npm test`（期限の決まり方だけを確かめます）。手元で Webhook まで試すときは、エミュレーター（`firebase emulators:start --only auth,firestore,functions --project demo-arbo`、`functions/.env` と `functions/.secret.local` にキーを書く）と Stripe CLI（`stripe listen --forward-to localhost:5001/demo-arbo/asia-northeast1/stripeWebhook`）を使います。
 
 
 データは `trees/{ツリーID}` に1ツリー1ドキュメント（`name`・`owner`・`ownerEmail`・`members`・`json`）で保存され、`members` に入っているメールアドレスの人だけが読み書きできます（`firestore.rules`）。`users/{uid}` には自分用ツリーの ID と最後に開いたツリーを覚えています。
