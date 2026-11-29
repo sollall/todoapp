@@ -233,7 +233,9 @@ li.blocked>.row input.range{cursor:not-allowed}
 .sh-pro{font-size:.85rem; background:color-mix(in srgb,var(--next) 9%,var(--surface)); border:1px solid color-mix(in srgb,var(--next) 35%,transparent); border-radius:8px; padding:10px 12px; margin:0}
 .sh-pro p{margin:0 0 8px}
 .sh-pro[hidden],.sh-pro [hidden]{display:none}
-.sh-pro .btn:not([hidden]){display:inline-block; text-decoration:none; font-size:.85rem; padding:6px 12px}
+.sh-pro .btn:not([hidden]),.sh-pro .btn-ghost:not([hidden]){display:inline-block; text-decoration:none; font-size:.85rem; padding:6px 12px; margin-right:6px}
+.sh-billing{margin:0; font-size:.85rem}
+.sh-billing[hidden]{display:none}
 .demo-bar{display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; font-size:.82rem; background:color-mix(in srgb,var(--or) 12%,var(--surface)); border:1px solid color-mix(in srgb,var(--or) 45%,transparent); border-radius:8px; padding:8px 12px; margin-bottom:14px}
 .demo-bar[hidden],.demo-bar [hidden]{display:none}
 .demo-bar strong{color:var(--or)}
@@ -455,8 +457,10 @@ li.target>.row::after{
       </form>
       <div class="sh-pro" id="shPro" hidden>
         <p id="shProMsg"></p>
-        <a class="btn" id="shUpgrade" target="_blank" rel="noopener" hidden>有料版について</a>
+        <button class="btn" id="shBuy" type="button" hidden>有料版にする</button>
+        <a class="btn-ghost" id="shUpgrade" target="_blank" rel="noopener" hidden>有料版について</a>
       </div>
+      <p class="sh-billing" id="shBillingRow" hidden><button class="btn-ghost" id="shBilling" type="button">お支払い・解約の管理</button></p>
       <p class="hint">招待された人は、そのメールアドレスでログインすると「開くツリー」から選べます。下のリンクを送っても開けます。全員が同じツリーを見られ、有料版のメンバーは編集できます。変更はすぐにほかの人にも反映されます（同時に編集したときは後から保存した内容が残ります）。</p>
       <div class="sh-actions">
         <button class="btn-ghost" id="shCopy" type="button">共有リンクをコピー</button>
@@ -724,10 +728,12 @@ li.target>.row::after{
     const authBtn = $('#authBtn'), shareBtn = $('#shareBtn');
     let fa, ff, auth, fdb, demo = null, unsub = null, user = null, treeId = null, meta = null, personalId = null;
     // 有料版: plans/{uid} の until（期限）が今より先なら有効。plans はサーバー（管理者・決済の仕組み）だけが書き込める
-    let myPro = false, unsubPlan = null;
+    let myPro = false, myVia = null, unsubPlan = null, fbApp = null, fnCall = null, checkoutDone = false;
     const planCache = new Map();   // uid → 有料版か（共有画面のメンバー一覧に出す）
     const proOf = d => !!(d && d.until && typeof d.until.toMillis === 'function' && d.until.toMillis() > Date.now());
     const UPGRADE = DEMO ? '' : (FB.upgradeUrl || '');
+    // Stripe での購入（functions/ の Cloud Functions）。firebase-config.js に billing: true があるときだけボタンを出す
+    const BILLING = !DEMO && !!FB.billing;
     const RO_PRO = '閲覧のみ（共有中のツリーの編集は有料版の機能です）';
     const RO_OFF = '閲覧のみ（オフラインのため。つながると編集できます）';
     RO = RO_PRO;
@@ -762,7 +768,7 @@ li.target>.row::after{
       const [fapp, a, f] = await Promise.all([
         import(base + 'firebase-app.js'), import(base + 'firebase-auth.js'), import(base + 'firebase-firestore.js')]);
       fa = a; ff = f;
-      const app = fapp.initializeApp(FB);
+      const app = fbApp = fapp.initializeApp(FB);
       auth = fa.getAuth(app);
       try{ fdb = ff.initializeFirestore(app, {localCache: ff.persistentLocalCache({tabManager: ff.persistentMultipleTabManager()})}); }
       catch(e){ fdb = ff.getFirestore(app); }
@@ -947,11 +953,13 @@ li.target>.row::after{
       shareBtn.hidden = !u;
       demoUI();
       if(unsubPlan){ unsubPlan(); unsubPlan = null; }
-      myPro = false;
+      myPro = false; myVia = null;
       let planReady = null;
       const planLoaded = new Promise(res => { planReady = res; setTimeout(res, 3000); });
       if(u) unsubPlan = ff.onSnapshot(ff.doc(fdb, 'plans', u.uid), x => {
         myPro = proOf(x.exists() ? x.data() : null);
+        myVia = x.exists() ? x.data().via || null : null;
+        if(myPro && checkoutDone){ checkoutDone = false; setTimeout(() => notice('有料版になりました。共有中のツリーも編集できます'), 300); }
         planReady(); demoUI();
         planCache.set(u.uid, myPro);
         applyLock();
@@ -1052,6 +1060,9 @@ li.target>.row::after{
         ? 'あなたは無料版のため、このツリーは閲覧のみです。共有中のツリーを編集できるのは有料版のユーザーだけです。'
         : '招待はだれでもできますが、共有したツリーを編集できるのは有料版のユーザーだけです（無料版の人は閲覧のみ）。あなたも無料版のため、招待すると閲覧のみになります。';
       $('#shUpgrade').hidden = !UPGRADE;
+      $('#shBuy').hidden = !BILLING;
+      // Stripe で払ったことがある人は、有料版のあいだも期限切れのあとも、カードの変更・解約・領収書をポータルで扱える
+      $('#shBillingRow').hidden = !(BILLING && myVia === 'stripe');
       $('#shCopy').hidden = !shared;
       $('#shLeave').hidden = owner;
       $('#shDelete').hidden = !owner || treeId === personalId;
@@ -1060,6 +1071,38 @@ li.target>.row::after{
       if(o){ o.selected = true; }
     }
     if(UPGRADE) $('#shUpgrade').href = UPGRADE;
+    // 決済: Cloud Functions を呼んで Stripe のページの URL をもらい、そこへ移動する（関数の SDK は使うときに読み込む）
+    async function callFn(name){
+      if(!fnCall){
+        const fx = await import(base + 'firebase-functions.js');
+        const fns = fx.getFunctions(fbApp, FB.functionsRegion || 'asia-northeast1');
+        if(FB.emulator && FB.emulator.functions){ const [h, p] = FB.emulator.functions.split(':'); fx.connectFunctionsEmulator(fns, h, +p); }
+        fnCall = n => fx.httpsCallable(fns, n)();
+      }
+      return (await fnCall(name)).data;
+    }
+    async function goStripe(name, btn){
+      if(!user || offline()){ shMsg('オンラインでログインしているときに使えます'); return; }
+      btn.disabled = true; shMsg('お支払いのページを開いています…');
+      try{ location.assign((await callFn(name)).url); }
+      catch(err){
+        const code = String(err && err.code || '').replace(/^functions\//, '');
+        if(name === 'createCheckoutSession' && code === 'already-exists'){ shMsg('すでに有料版を契約しています。お支払いの管理を開きます…'); btn.disabled = false; return goStripe('createPortalSession', btn); }
+        shMsg(code === 'failed-precondition' ? 'まだお支払いの記録がありません' : 'お支払いのページを開けませんでした。時間をおいてもう一度お試しください');
+        btn.disabled = false;
+      }
+    }
+    $('#shBuy').addEventListener('click', e => goStripe('createCheckoutSession', e.currentTarget));
+    $('#shBilling').addEventListener('click', e => goStripe('createPortalSession', e.currentTarget));
+    // Stripe から戻ってきたとき（?checkout=success / cancel）。有料版の反映は Webhook のあと plans/{uid} の変更として届く
+    {
+      const r = new URLSearchParams(location.search).get('checkout');
+      if(r){
+        const rest = location.search.replace(/([?&])checkout=[^&]*&?/, '$1').replace(/[?&]$/, '');
+        history.replaceState(null, '', location.pathname + rest + location.hash);
+        if(r === 'success'){ checkoutDone = true; setTimeout(() => { if(checkoutDone) notice('お支払いを受け付けました。有料版の反映を待っています…'); }, 1500); }
+      }
+    }
     $('#share').addEventListener('click', e => { if(e.target.id === 'share') closeShare(); });
     $('#shClose').addEventListener('click', closeShare);
     document.addEventListener('keydown', e => { if(e.key === 'Escape' && !$('#share').hidden){ closeShare(); e.preventDefault(); } });
