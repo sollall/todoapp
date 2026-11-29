@@ -29,25 +29,37 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: my_app/package-lock.json
-      - run: npm ci
-      - run: npm run build
+      # production 環境の Variables に MOVED_TO（引っ越し先の URL。例: https://arbo.example.com）があれば、
+      # アプリの代わりに「引っ越しました」のページを公開する。開いた人をこの端末のデータごと引っ越し先へ送る
+      - name: 引っ越し先へ送るページを作る
+        if: vars.MOVED_TO != ''
+        env:
+          MOVED_TO: ${{ vars.MOVED_TO }}
+        working-directory: .
+        run: |
+          to="${MOVED_TO%/}"
+          case "$to" in
+            https://*) ;;
+            *) echo "::error::MOVED_TO は https:// で始まる URL にしてください"; exit 1 ;;
+          esac
+          if ! printf '%s' "$to" | grep -qE '^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~/-]*)?$'; then
+            echo "::error::MOVED_TO に使えない文字が入っています"; exit 1
+          fi
+          mkdir -p my_app/dist
+          sed "s|__MOVED_TO__|$to|g" pages-moved/index.html > my_app/dist/index.html
+          cp pages-moved/sw.js my_app/dist/sw.js
+          echo "引っ越し先: $to"
+      - if: vars.MOVED_TO == ''
+        run: npm ci
       # production 環境の Variables に FIREBASE_CONFIG（Firebase コンソールの firebaseConfig の { ... } 部分）があれば、
-      # 公開するページの firebase-config.js をその設定で置き換える
+      # 公開するページの firebase-config.js をその設定にする
       - name: Firebase の設定を入れる
+        if: vars.MOVED_TO == ''
         env:
           FIREBASE_CONFIG: ${{ vars.FIREBASE_CONFIG }}
-        run: |
-          cfg="$(printf '%s' "$FIREBASE_CONFIG" | sed -e 's/^[[:space:]]*const[[:space:]]*firebaseConfig[[:space:]]*=[[:space:]]*//' -e 's/;[[:space:]]*$//')"
-          if [ -z "$cfg" ]; then
-            echo "FIREBASE_CONFIG が未設定なので、Firebase は使わない（この端末にだけ保存）"
-            exit 0
-          fi
-          case "$cfg" in
-            \{*\}) ;;
-            *) echo "::error::FIREBASE_CONFIG は { で始まり } で終わる形で入れてください"; exit 1 ;;
-          esac
-          printf '// GitHub Actions が Variables の FIREBASE_CONFIG から作ったファイル\nwindow.FIREBASE_CONFIG = %s;\n' "$cfg" > dist/firebase-config.js
-          node -e "global.window={}; require('./dist/firebase-config.js'); const c=window.FIREBASE_CONFIG; if(!c||!c.apiKey||!c.projectId){console.error('::error::FIREBASE_CONFIG に apiKey と projectId が必要です'); process.exit(1)} console.log('Firebase プロジェクト: '+c.projectId)"
+        run: bash ../scripts/write-firebase-config.sh public/firebase-config.js
+      - if: vars.MOVED_TO == ''
+        run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:
           path: my_app/dist
